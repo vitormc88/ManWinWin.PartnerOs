@@ -190,7 +190,7 @@ describe("Business proposal document transparency", () => {
     });
 
     const software = rows.find((row) => row.label === "Software license");
-    const softwareDiscount = rows.find((row) => row.label === "Software discount");
+    const softwareDiscount = rows.find((row) => row.label === "Software discount (5%)");
     const web = rows.find((row) => row.label === "ManWinWin WEB/Mobile additional accesses");
     const total = rows.find((row) => row.label === "TOTAL OF THE YEAR (Year 1)");
 
@@ -205,6 +205,7 @@ describe("Business proposal document transparency", () => {
     const main = new DOMParser().parseFromString(html, "text/html").querySelector("main")!;
     const services = main.querySelector(".services-section")?.textContent;
     expect(services).toContain("Per Diem");
+    expect(services).not.toMatch(/billed separately|not included/i);
     expect(services).toContain("10 days");
     expect(services).not.toMatch(/€|Client days|BackOffice days|Total onsite/i);
     const investment = main.querySelector(".summary-section")?.textContent;
@@ -214,6 +215,20 @@ describe("Business proposal document transparency", () => {
     expect(html).toContain('class="keep-together services-section"');
     expect(html).toContain('class="brand-header"');
     expect(html).toContain('class="summary-section"');
+  });
+
+  it("only lists the travel expenses excluded from the quoted total and blocks conflicting priced lines", () => {
+    const cfg: BusinessConfig = {
+      ...config,
+      implementation: { ...config.implementation, excludedTravelExpenses: ["travel", "accommodation"] },
+    };
+    const html = buildBusinessProposalPrintHtml({ proposal, cfg, rules });
+    expect(html).toContain("Expenses billed separately and excluded from this total: travel, accommodation.");
+    expect(html).toContain("Per Diem");
+    expect(() => buildBusinessProposalPrintHtml({
+      proposal, rules,
+      cfg: { ...cfg, implementation: { ...cfg.implementation, excludedTravelExpenses: ["meals"] } },
+    })).toThrow(/already in the proposal total: Per Diem/);
   });
 
   it("renders a SaaS hosting total without failing", () => {

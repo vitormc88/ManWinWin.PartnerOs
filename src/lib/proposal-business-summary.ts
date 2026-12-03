@@ -95,6 +95,14 @@ export function buildInvestmentSummaryRows({
 }: BuildArgs): { rows: SummaryRow[]; s: BusinessStrings } {
   const s = tBusiness(lang);
   const rows: SummaryRow[] = [];
+  const discountLabel = (label: string, lines: (BusinessLineItem | null | undefined)[]) => {
+    const rates = new Set(lines.flatMap(line => line && line.discountAmount > 0 ? [line.discountPct] : []));
+    const [rate] = rates;
+    return rates.size === 1 && rate > 0
+      ? `${label} (${new Intl.NumberFormat(lang.toLowerCase(), { maximumFractionDigits: 4 }).format(rate)}%)`
+      : label;
+  };
+  const softwareLines = [...(keepit?.software ?? []), ...(useit?.software ?? [])];
 
   const pickY1 = (
     fnK: (t: BusinessOptionTotals) => number,
@@ -135,7 +143,7 @@ export function buildInvestmentSummaryRows({
   });
   if (swDiscK > 0 || swDiscU > 0) {
     rows.push({
-      label: s.softwareDiscount,
+      label: discountLabel(s.softwareDiscount, softwareLines.filter(line => line.category !== "web_user")),
       indent: 2,
       isDiscount: true,
       keepitY1: keepit ? -swDiscK : null,
@@ -152,7 +160,7 @@ export function buildInvestmentSummaryRows({
     });
     if (webDiscK > 0 || webDiscU > 0) {
       rows.push({
-        label: s.webMobileDiscount,
+        label: discountLabel(s.webMobileDiscount, softwareLines.filter(line => line.category === "web_user")),
         indent: 2,
         isDiscount: true,
         keepitY1: keepit ? -webDiscK : null,
@@ -166,7 +174,7 @@ export function buildInvestmentSummaryRows({
     rows.push({ label: s.apiRow, indent: 1, ...pickY1(apiY1, apiY1) });
     if (apiDiscK > 0 || apiDiscU > 0) {
       rows.push({
-        label: s.apiDiscount,
+        label: discountLabel(s.apiDiscount, [keepit?.api, useit?.api]),
         indent: 2,
         isDiscount: true,
         keepitY1: keepit ? -apiDiscK : null,
@@ -202,7 +210,7 @@ export function buildInvestmentSummaryRows({
     });
     if (svcDiscK > 0 || svcDiscU > 0) {
       rows.push({
-        label: s.servicesDiscount,
+        label: discountLabel(s.servicesDiscount, [...(keepit?.services ?? []), ...(useit?.services ?? [])]),
         indent: 2,
         isDiscount: true,
         keepitY1: keepit ? -svcDiscK : null,

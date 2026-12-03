@@ -28,6 +28,7 @@ import type {
   ProposalLicenseModel,
 } from "@/types/proposal";
 import { formatEuro } from "@/lib/proposal-i18n";
+import { conflictingTravelLines, detectTravelExpense, TRAVEL_EXPENSES, travelExpenseLabel, travelExpenseNote, type TravelExpense } from "@/lib/proposal-travel-expenses";
 import {
   clampDiscountPct,
   PARTNER_MAX_SOFTWARE_DISCOUNT_PCT,
@@ -227,6 +228,10 @@ export function BusinessServicesStep({ config, onChange, servicesDiscountMax = P
       "customServices",
       config.implementation.customServices.filter((_, idx) => idx !== i),
     );
+  const excludedExpenses = config.implementation.excludedTravelExpenses ?? [];
+  const travelTreatment = excludedExpenses.length === 0 ? "included"
+    : excludedExpenses.length === TRAVEL_EXPENSES.length ? "separate" : "partial";
+  const travelConflicts = conflictingTravelLines(config.implementation);
 
   return (
     <div className="space-y-4">
@@ -324,6 +329,41 @@ export function BusinessServicesStep({ config, onChange, servicesDiscountMax = P
         </div>
       )}
 
+      {config.implementation.type !== "RCI Business" && (
+        <div className="space-y-2 rounded-lg border p-3">
+          <Label htmlFor="business-travel-treatment">How are travel expenses billed?</Label>
+          <Select value={travelTreatment} onValueChange={(value) => {
+            if (value === "included") updImpl("excludedTravelExpenses", []);
+            if (value === "separate") updImpl("excludedTravelExpenses", [...TRAVEL_EXPENSES]);
+            if (value === "partial") updImpl("excludedTravelExpenses", ["travel"]);
+          }}>
+            <SelectTrigger id="business-travel-treatment"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="included">Included in the quoted price</SelectItem>
+              <SelectItem value="separate">All billed separately</SelectItem>
+              <SelectItem value="partial">Partially included</SelectItem>
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">Add an itemised expense below only if its price is part of this proposal. For partial inclusion, select the expenses billed separately.</p>
+          {travelTreatment === "partial" && (
+            <fieldset className="grid gap-2 sm:grid-cols-2">
+              <legend className="mb-1 text-xs font-medium">Expenses billed separately</legend>
+              {TRAVEL_EXPENSES.map(expense => (
+                <label key={expense} className="flex items-center gap-2 text-sm capitalize">
+                  <input type="checkbox" checked={excludedExpenses.includes(expense)} onChange={(event) =>
+                    updImpl("excludedTravelExpenses", event.target.checked
+                      ? [...excludedExpenses, expense] : excludedExpenses.filter(item => item !== expense))}
+                  />
+                  {travelExpenseLabel(expense, "EN")}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {travelConflicts.length > 0 && (
+            <p role="alert" className="text-sm text-destructive">These expenses are marked as billed separately but are priced in the proposal: {travelConflicts.join(", ")}.</p>
+          )}
+        </div>
+      )}
       <div className="border rounded-lg overflow-hidden">
         <div className="px-3 py-2 bg-secondary/50 flex items-center justify-between">
           <h4 className="text-xs font-semibold text-foreground">
@@ -364,6 +404,19 @@ export function BusinessServicesStep({ config, onChange, servicesDiscountMax = P
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
+              {config.implementation.type !== "RCI Business" && (
+                <label className="col-span-12 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  Expense category
+                  <select className="rounded border bg-background p-1" value={cs.travelExpense ?? ""} onChange={(event) => {
+                    const next = [...config.implementation.customServices];
+                    next[idx] = { ...cs, travelExpense: (event.target.value || undefined) as TravelExpense | undefined };
+                    updImpl("customServices", next);
+                  }}>
+                    <option value="">{detectTravelExpense(cs.label) ? `Automatic (${travelExpenseLabel(detectTravelExpense(cs.label)!, "EN")})` : "Uncategorised service"}</option>
+                    {TRAVEL_EXPENSES.map(expense => <option key={expense} value={expense}>{travelExpenseLabel(expense, "EN")}</option>)}
+                  </select>
+                </label>
+              )}
             </div>
           ))}
           {config.implementation.customServices.length === 0 && (
@@ -425,6 +478,7 @@ export function BusinessPreviewStep({
   const options = allOptions.filter((o) => models.includes(o.key));
 
   const isCompare = options.length > 1;
+  const expenseNote = travelExpenseNote(config.implementation, language);
 
   return (
     <div className="space-y-4">
@@ -443,6 +497,9 @@ export function BusinessPreviewStep({
         )}
       </div>
 
+      {config.implementation.type !== "RCI Business" && (
+        <p className="rounded-lg border p-3 text-sm">{expenseNote || "Travel expenses are included in the quoted price. The proposal will omit the exclusion note."}</p>
+      )}
       <div className={`grid ${isCompare ? "grid-cols-2" : "grid-cols-1"} gap-4`}>
         {options.map((opt) =>
           opt.data ? (

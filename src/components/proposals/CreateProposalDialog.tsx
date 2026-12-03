@@ -1,5 +1,6 @@
 import { proposalIdentity } from "@/lib/commercial-proposal-journey";
 import { useState, useEffect, useMemo, useRef } from "react";
+import { conflictingTravelLines } from "@/lib/proposal-travel-expenses";
 import { CommercialReviewDialog } from "./CommercialReviewDialog";
 import { ProposalLeaveGuard } from "./ProposalLeaveGuard";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -931,9 +932,14 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
   }, [isBusinessCatalogue, rules, businessConfig, proposalMode, rulesLoading, rulesError]);
 
   const businessBlocked = !!businessReadiness && !businessReadiness.ok;
+  const travelConflicts = isBusinessCatalogue ? conflictingTravelLines(businessConfig.implementation) : [];
 
   /** Fail-closed guard used before any Business persist/export path. */
   const assertBusinessPricingReady = (): boolean => {
+    if (travelConflicts.length > 0) {
+      toast.error(`Resolve expenses billed separately that are already priced: ${travelConflicts.join(", ")}`);
+      return false;
+    }
     if (!isBusinessCatalogue || !businessReadiness || businessReadiness.ok) return true;
     toast.error(businessReadiness.message);
     return false;
@@ -2461,7 +2467,9 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
                       </div>
                       <div className="col-span-1 text-right">
                         <Label className="text-[10px]">Discount Y1</Label>
-                        <p className="text-sm font-medium text-foreground tabular-nums">{hasNoDiscount ? "—" : `-${formatPrice(effectiveDiscount.amount)}`}</p>
+                        <p className="text-sm font-medium text-foreground tabular-nums">
+                          {hasNoDiscount ? "—" : `${effectiveDiscount.type === "percent" || effectiveDiscount.source === "section" ? `${effectiveDiscount.value}% · ` : ""}-${formatPrice(effectiveDiscount.amount)}`}
+                        </p>
                       </div>
                       <div className="col-span-1 text-right">
                         <Label className="text-[10px]">{it.is_recurring ? "Net Y1" : "Net"}</Label>
@@ -2661,7 +2669,7 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
           </Button>
           <p className="text-xs text-muted-foreground">Step {step + 1} of {STEPS.length}</p>
           {step < STEPS.length - 1 ? (
-            <Button size="sm" onClick={next} disabled={businessBlocked}>
+            <Button size="sm" onClick={next} disabled={businessBlocked || (step === 2 && travelConflicts.length > 0)}>
               Next<ChevronRight className="h-4 w-4 ml-1" />
             </Button>
           ) : (
