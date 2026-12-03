@@ -61,7 +61,8 @@ export interface BusinessImplementationConfig {
   type: "RCI Business" | "Onsite" | "Custom";
   liveSessions: number;
   /** Custom one-time services (label + price). */
-  customServices: Array<{ label: string; price: number }>;
+  customServices: Array<{ label: string; price: number; travelExpense?: import("./proposal-travel-expenses").TravelExpense }>;
+  excludedTravelExpenses?: import("./proposal-travel-expenses").TravelExpense[];
   /** Onsite-only fields. */
   onsiteClientDays?: number;
   onsiteBackofficeDays?: number;

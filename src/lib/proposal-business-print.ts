@@ -19,6 +19,7 @@ import { businessPaymentSection, businessNotesTitle } from "./proposal-business-
 import { brandOpportunityHtml } from "./proposal-document-design";
 import { openProposalPdf } from "./proposal-pdf-window";
 import { annualConsultancyBenefit, explicitServiceHours, implementationScope, serviceQuantity } from "./proposal-service-scope";
+import { travelExpenseNote, conflictingTravelLines } from "./proposal-travel-expenses";
 
 const esc = (v: any) =>
   String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -136,6 +137,9 @@ export function buildBusinessProposalPrintHtml({ proposal, cfg, rules }: Busines
 
   const servicesHtml = (() => {
     const implType = cfg.implementation.type;
+    const conflicts = conflictingTravelLines(cfg.implementation);
+    if (conflicts.length) throw new Error(`Expenses billed separately are already in the proposal total: ${conflicts.join(", ")}`);
+    const expenseNote = travelExpenseNote(cfg.implementation, lang);
     const title =
       implType === "RCI Business" ? s.rciTitle : implType === "Onsite" ? s.onsiteTitle : s.customServicesTitle;
     const onsiteDays = primary.services.find(line => line.code.startsWith("onsite_client_"))?.qty ?? 0;
@@ -153,7 +157,7 @@ export function buildBusinessProposalPrintHtml({ proposal, cfg, rules }: Busines
         : l.qty > 1 ? `${l.label} ×${l.qty}` : l.label);
     return `<h3>${esc(title)}</h3>${scope}
       ${labels.length ? `<ul>${labels.map(label => `<li>${esc(label)}</li>`).join("")}</ul>` : ""}
-      ${implType === "Onsite" ? `<p class="muted small">${esc(s.travelNote)}</p>` : ""}`;
+      ${expenseNote ? `<p class="muted small">${esc(expenseNote)}</p>` : ""}`;
   })();
 
   const html = `<!doctype html>
