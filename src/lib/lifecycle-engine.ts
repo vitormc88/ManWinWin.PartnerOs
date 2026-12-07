@@ -19,6 +19,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { requireDealProposalId } from "@/lib/proposal-source";
 import { applyPartnerScope, canonicalPartnerScope } from "@/lib/partner-query";
 import { canonicalizeLineTypeForWrite } from "@/lib/contract-line-payload";
+import { businessContractLineType } from "@/lib/business-proposal-items";
 import type { ContractLineType } from "@/lib/contract-lines";
 import { logSystemActivity } from "@/lib/activity-log";
 import {
@@ -210,11 +211,14 @@ export function buildContractLinesFromProposal(proposal: any, items: any[]): Con
   const lines: ContractLineDraft[] = [];
 
   for (const it of items || []) {
-    // Skip lines with zero amount unless they're explicitly informational.
     const amount = Number(it.net_total ?? it.total ?? 0);
-    if (!Number.isFinite(amount) || amount === 0) continue;
+    // A fully discounted first year can still have a paid next period.
+    const businessRecurring = proposal.product_family === "Business" && it.is_recurring
+      && Number(it.gross_total ?? it.total ?? 0) > 0;
+    if (!Number.isFinite(amount) || (amount === 0 && !businessRecurring)) continue;
+    const businessType = proposal.product_family === "Business" ? businessContractLineType(it.item_code) : undefined;
     lines.push({
-      line_type: categoryToLineType(it.category),
+      line_type: businessType ?? canonicalizeLineTypeForWrite(it.line_type) ?? categoryToLineType(it.category),
       description: it.item_name || it.description || it.item_code || "Item",
       amount,
       currency,

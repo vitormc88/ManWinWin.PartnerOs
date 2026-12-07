@@ -27,8 +27,10 @@
  */
 
 import {
+  annualizeAmount,
   classifyContractLines,
   computeContractFinancials,
+  isCanonicalLineType,
   isRecurringClassifiedLine,
   lineTypeLabel,
   normalizeBillingFrequency,
@@ -295,11 +297,13 @@ export function buildRenewalBaseline(sources: BaselineSources): RenewalBaseline 
       label: str((c.line as any)?.description) || lineTypeLabel(c.effectiveType),
       lineType: c.effectiveType,
       declaredType: str((c.line as any)?.line_type) ?? undefined,
-      amount: Number((c.line as any)?.amount || 0),
+      amount: annualizeAmount(c.line.renewal_amount ?? c.line.amount, c.line.billing_frequency),
       needsReview: c.isUnclassified,
     }));
 
-  let currentRecurring: number | null = recurringLines.length ? financials.recurringArr : null;
+  let currentRecurring: number | null = recurringLines.length
+    ? Math.round(recurringLines.reduce((sum, line) => sum + line.amount, 0) * 100) / 100
+    : null;
   if (currentRecurring == null) {
     // No structured lines: fall back to the renewal's own commercial value.
     currentRecurring = num(renewal?.estimated_value) ?? num(contract?.total_value) ?? null;
@@ -384,6 +388,7 @@ export function buildBaselineProposalItems(baseline: RenewalBaseline): ProposalI
         category: "software",
         item_code: `renewal_${line.lineType}_${idx + 1}`,
         item_name: line.label,
+        line_type: isCanonicalLineType(line.lineType) ? line.lineType : null,
         description: line.needsReview ? "Needs review — source line could not be mapped to the catalogue." : null,
         qty: 1,
         unit_price: line.amount,
