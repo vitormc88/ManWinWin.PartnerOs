@@ -130,6 +130,7 @@ import {
   DEFAULT_BUSINESS_CONFIG,
   type BusinessConfig,
 } from "@/lib/proposal-business-engine";
+import { buildBusinessProposalItemRows } from "@/lib/business-proposal-items";
 
 export type CommercialProposalMode =
   | "upgrade_license"
@@ -895,7 +896,7 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
     );
   }, [plan, planDiscountPct, requestsDiscountPct, webUsersDiscountPct, servicesDiscountPct, planDiscountRenews, requestsDiscountRenews, webUsersDiscountRenews, isBusinessProduct, usesContractBaselineItems]);
 
-  // ----- Business totals (in-memory only; not stored in proposal_items) -----
+  // ----- Business totals and the corresponding proposal item breakdown -----
   const businessResult = useMemo(() => {
     if (!isBusinessCatalogue) return null;
     const models: ProposalLicenseModel[] =
@@ -912,6 +913,9 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
     if (!businessResult) return null;
     return businessResult.keepit || businessResult.useit;
   }, [businessResult]);
+  const businessItemRows = useMemo(() => (
+    businessHeadline ? buildBusinessProposalItemRows(businessHeadline) : []
+  ), [businessHeadline]);
 
   /** Business pricing readiness — blocks preview/save/generate when incomplete. */
   const businessReadiness = useMemo(() => {
@@ -966,7 +970,7 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
       return {
         softwareSubtotal: businessHeadline?.licenseSubtotal || 0,
         servicesSubtotal: businessHeadline?.services.reduce((s, l) => s + l.amount, 0) || 0,
-        discountAmount: 0,
+        discountAmount: Number(businessItemRows.reduce((sum, line) => sum + line.discount_amount, 0).toFixed(2)),
         totalYear1: businessHeadline?.totalYear1 || 0,
         totalRecurring: businessHeadline?.totalYear2Plus || 0,
       };
@@ -978,7 +982,7 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
       totalYear1: totals.totalYear1,
       totalRecurring: totals.totalRecurring,
     };
-  }, [isBusinessCatalogue, businessHeadline, totals]);
+  }, [isBusinessCatalogue, businessHeadline, businessItemRows, totals]);
 
   /** Renewals P0D — gate for Ready status and document generation. */
   const renewalReadiness = useMemo(() => {
@@ -1292,33 +1296,7 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
       // succeed or fail together. No orphan proposal/items can remain.
       const buildItemRows = (proposalId: string | null): any[] => {
         if (isBusinessCatalogue && businessHeadline) {
-          const lines = [
-            ...businessHeadline.software,
-            ...(businessHeadline.api ? [businessHeadline.api] : []),
-            ...businessHeadline.hosting,
-            ...(businessHeadline.sat ? [businessHeadline.sat] : []),
-            ...businessHeadline.services,
-          ];
-          return lines.map((l, idx) => ({
-            ...(proposalId ? { proposal_id: proposalId } : {}),
-            category: l.category === "service" ? "service" : l.category === "module" || l.category === "plugin" ? "software" : "addon",
-            item_code: l.code,
-            item_name: l.label,
-            description: null,
-            qty: l.qty,
-            unit_price: l.unitPrice,
-            frequency: l.frequency,
-            total: l.amount,
-            discount_type: "none",
-            discount_value: 0,
-            gross_total: l.amount,
-            discount_amount: 0,
-            net_total: l.amount,
-            is_override: false,
-            is_recurring: l.recurring,
-            apply_discount_to_renewal: false,
-            sort_order: idx,
-          }));
+          return proposalId ? businessItemRows.map((row) => ({ ...row, proposal_id: proposalId })) : businessItemRows;
         }
         return buildProposalItemRows(items, proposalId);
       };
