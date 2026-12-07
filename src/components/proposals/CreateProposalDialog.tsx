@@ -61,6 +61,7 @@ import { storeProposalDocument, signProposalDocument } from "@/lib/proposal-docu
 import { downloadBusinessXlsx } from "@/lib/proposal-business-xlsx";
 import { downloadBusinessProposalDocx } from "@/lib/proposal-business-docx";
 import { printBusinessProposal } from "@/lib/proposal-business-print";
+import { businessServiceDuration, serviceHourValue } from "@/lib/proposal-implementation-hours";
 import { printProposal } from "@/lib/proposal-print";
 import { buildBusinessDocumentSnapshot, businessDocumentMatchesSaved } from "@/lib/proposal-business-snapshot";
 import { CommercialAdditionDialog } from "./CommercialAdditionDialog";
@@ -1031,6 +1032,13 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
     setItems((prev) => {
       const next = [...prev];
       const merged = { ...next[idx], ...patch, is_override: true };
+      const before = next[idx];
+      if (before.pricing_rule_id && patch.qty != null && before.qty > 0) {
+        for (const field of ["consultancy_hours", "backoffice_hours"] as const) {
+          const hours = serviceHourValue(before[field]);
+          if (hours != null) merged[field] = Number((hours * Math.max(patch.qty, 0) / before.qty).toFixed(2));
+        }
+      }
       merged.total = recomputeItemTotal(merged);
       next[idx] = merged;
       return next;
@@ -1305,6 +1313,7 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
             item_code: l.code,
             item_name: l.label,
             description: null,
+            ...businessServiceDuration(l, persistedItems ?? []),
             qty: l.qty,
             unit_price: l.unitPrice,
             frequency: l.frequency,
@@ -1666,10 +1675,14 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
 
   const handleGenerateBusinessDocx = () => {
     if (!assertBusinessPricingReady()) return;
-    return generateStoredDocx(async (prop) => {
+    return generateStoredDocx(async (prop, docItems) => {
       const snapshot = currentBusinessSnapshot(prop);
-      const result = await downloadBusinessProposalDocx({ proposal: snapshot, cfg: snapshot.business_config, rules });
-      return { ...result, attachToSavedProposal: businessDocumentMatchesSaved(prop, snapshot) };
+      const matches = businessDocumentMatchesSaved(prop, snapshot);
+      const serviceItems = matches ? docItems : businessHeadline?.services.map(line => ({
+        item_code: line.code, ...businessServiceDuration(line, persistedItems ?? []),
+      }));
+      const result = await downloadBusinessProposalDocx({ proposal: snapshot, cfg: snapshot.business_config, rules, serviceItems });
+      return { ...result, attachToSavedProposal: matches };
     });
   };
 
@@ -1693,7 +1706,16 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
         .single();
       if (error || !prop) throw error || new Error("Proposal not found");
       const snapshot = currentBusinessSnapshot(prop as unknown as Proposal);
-      await printBusinessProposal({ proposal: snapshot, cfg: snapshot.business_config, rules }, printWindow);
+      let serviceItems = businessHeadline?.services.map(line => ({
+        item_code: line.code, ...businessServiceDuration(line, persistedItems ?? []),
+      }));
+      if (businessDocumentMatchesSaved(prop as unknown as Proposal, snapshot)) {
+        const { data: savedItems, error: savedItemsError } = await supabase
+          .from("proposal_items").select("*").eq("proposal_id", base.id);
+        if (savedItemsError) throw savedItemsError;
+        serviceItems = savedItems ?? [];
+      }
+      await printBusinessProposal({ proposal: snapshot, cfg: snapshot.business_config, rules, serviceItems }, printWindow);
       toast.success("PDF preview opened with the current selection — proposal not modified");
     } catch (e: any) {
       printWindow.close();
@@ -2411,6 +2433,18 @@ function StandardProposalDialog({ open, onOpenChange, dealId, proposalSource = n
                       <div className="col-span-3">
                         <Label className="text-[10px]">Item</Label>
                         <Input value={it.item_name} onChange={(e) => updateItem(idx, { item_name: e.target.value })} className="h-8" />
+                        {it.category === "custom" && !it.is_recurring && !usesContractBaselineItems && (
+                          <div className="mt-1 grid grid-cols-2 gap-1">
+                            <Label className="text-[10px]">Consultancy & training (h)
+                              <Input className="h-7" type="number" min={0} step="any"
+                                value={it.consultancy_hours ?? ""} onChange={(e) => updateItem(idx, { consultancy_hours: serviceHourValue(e.target.value) })} />
+                            </Label>
+                            <Label className="text-[10px]">Backoffice (h)
+                              <Input className="h-7" type="number" min={0} step="any"
+                                value={it.backoffice_hours ?? ""} onChange={(e) => updateItem(idx, { backoffice_hours: serviceHourValue(e.target.value) })} />
+                            </Label>
+                          </div>
+                        )}
                         {it.is_recurring && effectiveDiscount.amount > 0 && (
                           <div className="flex items-center justify-between mt-1.5 px-1">
                             <span className="text-[10px] text-muted-foreground">Apply discount to renewals</span>

@@ -4,7 +4,7 @@
  * the same content; neither export changes proposal status.
  */
 import logoUrl from "@/assets/manwinwin-logo.png";
-import type { PricingRule, Proposal, ProposalLicenseModel, ProposalMode } from "@/types/proposal";
+import type { PricingRule, Proposal, ProposalItem, ProposalLicenseModel, ProposalMode } from "@/types/proposal";
 import {
   computeBusinessOptions,
   type BusinessConfig,
@@ -18,7 +18,8 @@ import { proposalDocumentTitle, PROPOSAL_SUPPORT_EMAIL, PROPOSAL_WEBSITE } from 
 import { businessPaymentSection, businessNotesTitle } from "./proposal-business-terms";
 import { brandOpportunityHtml } from "./proposal-document-design";
 import { openProposalPdf } from "./proposal-pdf-window";
-import { annualConsultancyBenefit, explicitServiceHours, implementationScope, serviceQuantity } from "./proposal-service-scope";
+import { annualConsultancyBenefit, consultancyQuantity, explicitServiceHours, implementationScope, serviceQuantity } from "./proposal-service-scope";
+import { rciConsultancyHours, sumQuotedConsultancyHours } from "./proposal-implementation-hours";
 import { travelExpenseNote, conflictingTravelLines } from "./proposal-travel-expenses";
 
 const esc = (v: any) =>
@@ -46,16 +47,17 @@ export interface BusinessPrintOptions {
   proposal: Proposal;
   cfg: BusinessConfig;
   rules: PricingRule[];
+  serviceItems?: readonly Pick<ProposalItem, "item_code" | "consultancy_hours" | "backoffice_hours">[];
 }
 
-export async function printBusinessProposal({ proposal, cfg, rules }: BusinessPrintOptions, printWindow?: Window) {
-  const html = buildBusinessProposalPrintHtml({ proposal, cfg, rules });
+export async function printBusinessProposal(options: BusinessPrintOptions, printWindow?: Window) {
+  const html = buildBusinessProposalPrintHtml(options);
   const win = printWindow || window.open("", "_blank", "width=900,height=1200");
   if (!win) throw new Error("Allow pop-ups for PartnerOS, then generate the PDF again.");
   await openProposalPdf(html,win);
 }
 
-export function buildBusinessProposalPrintHtml({ proposal, cfg, rules }: BusinessPrintOptions): string {
+export function buildBusinessProposalPrintHtml({ proposal, cfg, rules, serviceItems }: BusinessPrintOptions): string {
   const lang = proposal.language as any;
   const s = tBusiness(lang);
   const payment = businessPaymentSection(proposal.payment_terms, s);
@@ -144,12 +146,24 @@ export function buildBusinessProposalPrintHtml({ proposal, cfg, rules }: Busines
       implType === "RCI Business" ? s.rciTitle : implType === "Onsite" ? s.onsiteTitle : s.customServicesTitle;
     const onsiteDays = primary.services.find(line => line.code.startsWith("onsite_client_"))?.qty ?? 0;
     const rciBase = primary.services.find(line => line.code === "BUS_RCI_BASE");
-    const hours = rciBase ? explicitServiceHours(rules.find(rule => rule.code === rciBase.code && rule.active !== false)?.notes) : null;
+    const durationLines = serviceItems ?? primary.services.map(line => ({
+      item_code: line.code, consultancy_hours: line.consultancy_hours, backoffice_hours: line.backoffice_hours,
+    }));
+    const rciComponents = primary.services.filter(line => line.code.startsWith("BUS_RCI_"));
+    const hasEveryRciComponent = rciComponents.every(component => durationLines.some(line => line.item_code === component.code));
+    const rciHours = hasEveryRciComponent ? rciConsultancyHours(durationLines) : null;
+    const customHours = sumQuotedConsultancyHours(durationLines.filter(line => line.item_code === "custom"));
+    const legacyDraftHours = serviceItems == null && rciBase
+      ? explicitServiceHours(rules.find(rule => rule.code === rciBase.code && rule.active !== false)?.notes)
+      : null;
+    const rciQuantity = rciHours != null && rciHours > 0
+      ? consultancyQuantity(lang, rciHours + (customHours ?? 0))
+      : legacyDraftHours ? serviceQuantity(lang, legacyDraftHours, "hour") : undefined;
     const scope = implType === "Onsite" && onsiteDays > 0
       ? implementationScope(lang, "onsite", serviceQuantity(lang, onsiteDays, "day"))
       : implType === "RCI Business" && rciBase
-        ? implementationScope(lang, "online", hours ? serviceQuantity(lang, hours, "hour") : undefined)
-        : "";
+        ? implementationScope(lang, "online", rciQuantity)
+        : customHours ? `<p><strong>${esc(consultancyQuantity(lang, customHours))}</strong></p>` : "";
     const labels = primary.services
       .filter(line => implType !== "Onsite" || line.code === "custom")
       .map(l => l.code === "BUS_RCI_BASE" ? s.rciBase

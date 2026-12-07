@@ -155,6 +155,9 @@ export function commercialFingerprint(cfg: CommercialConfig): string {
       const v = it?.[f];
       o[f] = NUMERIC_ITEM_FIELDS.has(f) ? (f === "qty" ? Math.round(Number(v || 0) * 10000) : cents(v)) : v ?? null;
     }
+    for (const field of ["consultancy_hours", "backoffice_hours"] as const) {
+      if (it[field] != null) o[field] = cents(it[field]);
+    }
     return stable(o);
   }).sort();
   return stable({ p, items });

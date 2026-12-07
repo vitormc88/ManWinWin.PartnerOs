@@ -86,6 +86,20 @@ describe("proposal document control", () => {
     expect(main.innerHTML.indexOf('class="includes"')).toBeLessThan(main.innerHTML.indexOf('class="year-bar"'));
     expect(main.textContent).toContain("15 hours of implementation");
   });
+  it("uses the selected Professional Light scope and includes only the Requests implementation sold", () => {
+    const lightItems: ProposalItem[] = [
+      items[0],
+      { ...items[1], item_code: "impl_light_p1", description: "6 light hours", consultancy_hours: 6 },
+      { ...items[1], item_code: "impl_requests", description: "1 hour", consultancy_hours: 1 },
+    ];
+    const print = (lines: ProposalItem[]) => new DOMParser().parseFromString(
+      buildProposalPrintHtml({ ...proposal, implementation_type: "Light Implementation", language: "PT" }, lines),
+      "text/html",
+    ).querySelector("main")?.textContent;
+    expect(print(lightItems)).toContain("7 horas de consultoria e formação");
+    expect(print(lightItems.slice(0, 2))).toContain("6 horas de consultoria e formação");
+    expect(print(lightItems.slice(0, 1))).not.toContain("12 horas");
+  });
   it("keeps filename, title, client and version aligned", () => {
     expect(proposalFileName(proposal)).toBe("Proposal_McGills_Chemical_Corporation_v2.docx");
     expect(proposalDocumentTitle(proposal)).toBe("Investment Proposal — McGills Chemical Corporation — v2");
