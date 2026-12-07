@@ -5,6 +5,8 @@
  * Independent from the Professional engine — must NOT alter Professional logic.
  */
 import type { PricingRule, ProposalDeployment, ProposalLicenseModel } from "@/types/proposal";
+import { serviceHoursFromRule } from "./proposal-implementation-hours";
+import { detectTravelExpense } from "./proposal-travel-expenses";
 
 export type OnsiteRegion = "Portugal" | "International" | "Western Europe";
 
@@ -61,7 +63,10 @@ export interface BusinessImplementationConfig {
   type: "RCI Business" | "Onsite" | "Custom";
   liveSessions: number;
   /** Custom one-time services (label + price). */
-  customServices: Array<{ label: string; price: number; travelExpense?: import("./proposal-travel-expenses").TravelExpense }>;
+  customServices: Array<{
+    label: string; price: number; travelExpense?: import("./proposal-travel-expenses").TravelExpense;
+    consultancy_hours?: number | null; backoffice_hours?: number | null;
+  }>;
   excludedTravelExpenses?: import("./proposal-travel-expenses").TravelExpense[];
   /** Onsite-only fields. */
   onsiteClientDays?: number;
@@ -73,6 +78,9 @@ export interface BusinessLineItem {
   code: string;
   label: string;
   category: "module" | "plugin" | "backoffice_user" | "web_user" | "api" | "hosting" | "support" | "service";
+  consultancy_hours?: number | null;
+  backoffice_hours?: number | null;
+  pricing_rule_id?: string | null;
   /** Raw unit price from pricing rule. */
   unitPrice: number;
   qty: number;
@@ -187,6 +195,7 @@ const buildLine = (
     code: rule.code,
     label: rule.label,
     category,
+    ...(category === "service" ? { pricing_rule_id: rule.id, ...serviceHoursFromRule(rule, qty) } : {}),
     unitPrice: rule.unit_price,
     qty,
     amount,
@@ -486,10 +495,13 @@ export function computeBusinessOption(
     if (cs.price > 0) {
       const gross = cs.price;
       const discAmount = +(gross * (svcPct / 100)).toFixed(2);
+      const expense = cs.travelExpense || detectTravelExpense(cs.label);
       services.push({
         code: "custom",
         label: cs.label || "Custom service",
         category: "service",
+        consultancy_hours: expense ? null : cs.consultancy_hours ?? null,
+        backoffice_hours: expense ? null : cs.backoffice_hours ?? null,
         unitPrice: cs.price,
         qty: 1,
         amount: gross,

@@ -1,5 +1,6 @@
 import type { ProposalLanguage } from "@/types/proposal";
 import { documentEscape } from "./proposal-document-design";
+export { explicitServiceHours } from "./proposal-implementation-hours";
 
 const copy = {
   PT: {
@@ -59,12 +60,6 @@ export function serviceQuantity(lang: ProposalLanguage, quantity: number, unit: 
   return `${new Intl.NumberFormat(locale).format(quantity)} ${strings(lang)[unit][quantity === 1 ? 0 : 1]}`;
 }
 
-export function explicitServiceHours(description: string | null | undefined): number | null {
-  const match = description?.trim().match(/^(\d+(?:[.,]\d+)?)\s+(?:standard\s+)?(?:hours?|horas?)\.?$/i);
-  const hours = match ? Number(match[1].replace(",", ".")) : 0;
-  return Number.isFinite(hours) && hours > 0 ? hours : null;
-}
-
 export function implementationScope(lang: ProposalLanguage, mode: "online" | "onsite", quantity?: string) {
   const s = strings(lang);
   const modality = mode === "onsite" ? s.onsite : s.online;
@@ -74,3 +69,10 @@ export function implementationScope(lang: ProposalLanguage, mode: "online" | "on
 }
 
 export const annualConsultancyBenefit = (lang: ProposalLanguage) => strings(lang).annual;
+
+export function consultancyQuantity(lang: ProposalLanguage, quantity: number) {
+  const hours = serviceQuantity(lang, quantity, "hour");
+  if (lang === "PT") return `${hours} de consultoria e formação`;
+  if (lang === "ES") return `${hours} de consultoría y formación`;
+  return `${hours} of consultancy and training`;
+}

@@ -10,6 +10,7 @@ import {
 } from "@/lib/proposal-business-engine";
 import { buildInvestmentSummaryRows } from "@/lib/proposal-business-summary";
 import { buildBusinessProposalPrintHtml } from "@/lib/proposal-business-print";
+import { businessServiceDuration, rciConsultancyHours } from "@/lib/proposal-implementation-hours";
 
 const rule = (
   code: string,
@@ -105,6 +106,19 @@ const proposal = {
   updated_at: "2026-09-14",
 } as Proposal;
 
+function docxBodyXml(zip: Buffer | undefined) {
+  for (let offset = 0; zip && offset < zip.length - 46; offset++) {
+    if (zip.readUInt32LE(offset) !== 0x02014b50) continue;
+    const nameLength = zip.readUInt16LE(offset + 28);
+    if (zip.toString("utf8", offset + 46, offset + 46 + nameLength) !== "word/document.xml") continue;
+    const local = zip.readUInt32LE(offset + 42);
+    const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+    const bytes = zip.subarray(start, start + zip.readUInt32LE(offset + 20));
+    return (zip.readUInt16LE(offset + 10) === 8 ? inflateRawSync(bytes) : bytes).toString("utf8");
+  }
+  throw new Error("Missing Word document body");
+}
+
 describe("Business proposal document transparency", () => {
   it.each([
     ["PT", "10 dias", "Âmbito dos serviços", "Inclui 1 dia por ano"],
@@ -128,6 +142,58 @@ describe("Business proposal document transparency", () => {
     expect(scope).toContain("2 sesiones adicionales");
     expect(scope).not.toContain("€");
   });
+  const resinplastRules = [
+    ...rules,
+    rule("BUS_RCI_BASE", 2975, { consultancy_hours: 20, backoffice_hours: 20 }),
+    rule("BUS_RCI_REQUESTS", 390, { consultancy_hours: 2, backoffice_hours: 4 }),
+    rule("BUS_RCI_WEB", 495, { consultancy_hours: 2, backoffice_hours: 4 }),
+    rule("BUS_RCI_PLUGIN_IMPORT", 240, { consultancy_hours: 1, backoffice_hours: 3 }),
+    rule("BUS_RCI_LIVE_SESSION", 405, { consultancy_hours: 2 }),
+  ];
+  const resinplastConfig: BusinessConfig = {
+    ...config, includeRequests: true, pluginImport: true, additionalWebUsers: 5,
+    implementation: { type: "RCI Business", liveSessions: 0, customServices: [] },
+  };
+  it.each([
+    ["EN", "25 hours of consultancy and training"],
+    ["PT", "25 horas de consultoria e formação"],
+    ["ES", "25 horas de consultoría y formación"],
+  ] as const)("uses the stored catalogue scope in %s in both export formats", async (language, copy) => {
+    const option = computeBusinessOptions(resinplastRules, resinplastConfig, ["keepit"]).keepit!;
+    const serviceItems = option.services.map(line => ({ item_code: line.code, ...businessServiceDuration(line) }));
+    expect(rciConsultancyHours(serviceItems)).toBe(25);
+    expect(serviceItems.reduce((sum, line) => sum + (line.backoffice_hours ?? 0), 0)).toBe(31);
+    const changedCatalogue = resinplastRules.map(rule => rule.code === "BUS_RCI_BASE" ? { ...rule, consultancy_hours: 99 } : rule);
+    const opts = {
+      proposal: { ...proposal, language, proposal_mode: "keepit_only" as const },
+      cfg: resinplastConfig, rules: changedCatalogue, serviceItems,
+    };
+    const html = buildBusinessProposalPrintHtml(opts);
+    const scope = new DOMParser().parseFromString(html, "text/html").querySelector(".services-section")?.textContent;
+    expect(scope).toContain(copy);
+    expect(scope).not.toMatch(/31\s+(hours|horas)/);
+    let zip: Buffer | undefined;
+    const spy = vi.spyOn(Packer, "toBlob").mockImplementation(async document => {
+      zip = await Packer.toBuffer(document);
+      return new Blob();
+    });
+    try {
+      await generateBusinessProposalDocx(opts);
+      const xml = docxBodyXml(zip);
+      expect(xml).toContain(copy);
+      expect(xml).not.toMatch(/31\s+(hours|horas)/);
+    } finally { spy.mockRestore(); }
+  });
+  it("uses two hours per additional session and keeps its unconfirmed backoffice duration empty", () => {
+    const cfg: BusinessConfig = { ...resinplastConfig, implementation: { ...resinplastConfig.implementation, liveSessions: 2 } };
+    const option = computeBusinessOptions(resinplastRules, cfg, ["keepit"]).keepit!;
+    const serviceItems = option.services.map(line => ({ item_code: line.code, ...businessServiceDuration(line) }));
+    expect(rciConsultancyHours(serviceItems)).toBe(29);
+    const sessions = serviceItems.find(x => x.item_code === "BUS_RCI_LIVE_SESSION");
+    expect(sessions?.consultancy_hours).toBe(4);
+    expect(sessions?.backoffice_hours).toBeNull();
+    expect(rciConsultancyHours(serviceItems.map(x => x.item_code === "BUS_RCI_WEB" ? { ...x, consultancy_hours: null } : x))).toBeNull();
+  });
   it.each(["compare_keepit_useit","keepit_only","useit_only"] as const)("presents configuration and services before investment for %s",mode=>{
     const html=buildBusinessProposalPrintHtml({proposal:{...proposal,proposal_mode:mode},cfg:config,rules});
     const main=new DOMParser().parseFromString(html,"text/html").querySelector("main")!;
@@ -146,17 +212,7 @@ describe("Business proposal document transparency", () => {
     });
     try {
       await generateBusinessProposalDocx({ proposal: { ...proposal, payment_terms: "25% after order\n75% after acceptance", notes: "Special support condition\nSecond condition" }, cfg: config, rules });
-      let xml = "";
-      for (let offset = 0; zip && offset < zip.length - 46; offset++) {
-        if (zip.readUInt32LE(offset) !== 0x02014b50) continue;
-        const nameLength = zip.readUInt16LE(offset + 28);
-        if (zip.toString("utf8", offset + 46, offset + 46 + nameLength) !== "word/document.xml") continue;
-        const local = zip.readUInt32LE(offset + 42);
-        const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
-        const bytes = zip.subarray(start, start + zip.readUInt32LE(offset + 20));
-        xml = (zip.readUInt16LE(offset + 10) === 8 ? inflateRawSync(bytes) : bytes).toString("utf8");
-        break;
-      }
+      const xml = docxBodyXml(zip);
       expect(xml).toContain("25% after order");
       expect(xml).toContain("75% after acceptance");
       expect(xml).toContain("Special support condition");
