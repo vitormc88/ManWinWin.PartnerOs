@@ -21,7 +21,7 @@ BEGIN
   END IF;
 
   NEW.renewal_amount := NULL;
-  IF NEW.source NOT IN ('proposal', 'renewal') OR NEW.source_item_id IS NULL
+  IF NEW.source <> 'proposal' OR NEW.source_item_id IS NULL
     OR lower(coalesce(NEW.billing_frequency, '')) NOT IN ('annual', 'yearly') THEN
     RETURN NEW;
   END IF;
@@ -31,10 +31,9 @@ BEGIN
   JOIN public.proposals p ON p.id = pi.proposal_id
   JOIN public.contracts ct ON ct.id = NEW.contract_id
   WHERE pi.id = NEW.source_item_id
-    AND ((p.source_type = 'deal' AND p.product_family = 'Business' AND ct.source_proposal_id = p.id)
-      OR (p.source_type = 'renewal' AND p.renewal_id IS NOT NULL AND EXISTS (
-        SELECT 1 FROM public.renewals r WHERE r.id = p.renewal_id AND r.contract_id = ct.id
-      )))
+    -- Closing a renewal replaces this origin item with the new agreed line.
+    -- In that case use its actual contract amount for future renewals.
+    AND p.source_type = 'deal' AND p.product_family = 'Business' AND ct.source_proposal_id = p.id
     AND pi.is_recurring AND pi.apply_discount_to_renewal IS FALSE
     AND pi.net_total = NEW.amount AND pi.gross_total > pi.net_total;
   RETURN NEW;
