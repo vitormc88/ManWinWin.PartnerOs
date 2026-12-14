@@ -1,5 +1,5 @@
 import { describe,it,expect } from "vitest";
-import { calculateAddition,initialAdditionCommercial,initialAdditionSelection,type AdditionBaseline } from "../commercial-additions";
+import { calculateAddition,initialAdditionCommercial,initialAdditionSelection,readAdditionDraft,type AdditionBaseline } from "../commercial-additions";
 import { additionPaymentText } from "../commercial-addition-terms";
 import { additionDocumentContent } from "../commercial-addition-documents";
 import type { PricingRule } from "@/types/proposal";
@@ -46,5 +46,13 @@ describe("Detailed addition terms — historical proposal patterns",()=>{
   const draft={schema:"commercial_addition_v1" as const,action:"add_users" as const,baseline:b,selection:s,rules,quote:calculateAddition(b,s,rules)};
   const c=additionDocumentContent({payment_terms:additionPaymentText(s.commercial.payment,"PT")},draft);
   expect(c.pt).toBe(true);expect(c.details.join()).toContain("11 meses");expect(c.details.join()).toContain("31/07/2026");expect(c.rows[0][0]).toContain("Desconto inicial: 10%");expect(c.summary.join()).toContain("594,00");
+ });
+ it("keeps Spanish when reopening a saved commercial addition and renders service payment wording",()=>{
+  const s=selection();s.commercial.language="ES";
+  const quote=calculateAddition(b,s,rules);
+  expect(quote.blockers).toEqual([]);
+  const draft={schema:"commercial_addition_v1" as const,action:"add_users" as const,baseline:b,selection:s,rules,quote};
+  expect(readAdditionDraft({business_config:{commercial_addition:draft}})?.selection.commercial?.language).toBe("ES");
+  expect(additionPaymentText(s.commercial.payment,"ES",true)).toContain("Inicio de los servicios tras la adjudicación");
  });
 });
