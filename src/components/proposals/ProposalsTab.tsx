@@ -139,7 +139,7 @@ export function ProposalsTab({ dealId, defaultClientName, defaultCountry }: Prop
     }
     const cfg = buildBusinessCfg(cfgRaw);
     try {
-      const { blob, fileName } = await downloadBusinessProposalDocx({ proposal: res.prop as Proposal, cfg, rules });
+      const { blob, fileName } = await downloadBusinessProposalDocx({ proposal: res.prop as Proposal, cfg, rules, serviceItems: res.items as ProposalItem[] });
       // Generation is non-mutating: store the document reference only.
       const anchorId = proposalStoragePrefix(readProposalSource(res.prop) ?? dealProposalSource(dealId));
       const stored = await storeProposalDocument({
@@ -173,7 +173,7 @@ export function ProposalsTab({ dealId, defaultClientName, defaultCountry }: Prop
         return;
       }
       const cfg = buildBusinessCfg(cfgRaw);
-      await printBusinessProposal({ proposal: res.prop as Proposal, cfg, rules },target);
+      await printBusinessProposal({ proposal: res.prop as Proposal, cfg, rules, serviceItems: res.items as ProposalItem[] },target);
 
     } catch (e: any) {
       target.close();

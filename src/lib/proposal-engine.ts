@@ -9,6 +9,7 @@ import type {
   ProposalLineDiscountType,
 } from "@/types/proposal";
 import { t } from "@/lib/proposal-i18n";
+import { serviceHoursFromRule } from "@/lib/proposal-implementation-hours";
 
 /**
  * Plan → human-readable list of included items. Used for the Plan description block.
@@ -198,6 +199,9 @@ export function buildDefaultItems({
         item_code: sv.code,
         item_name: implLabel,
         description: sv.notes,
+        pricing_rule_id: sv.id,
+        pricing_rule_code: sv.code,
+        ...(implementationType === "Onsite" ? {} : serviceHoursFromRule(sv, 1)),
         qty: 1,
         unit_price: sv.unit_price,
         frequency: "one-time",
@@ -218,6 +222,9 @@ export function buildDefaultItems({
         item_code: r.code,
         item_name: "Maintenance Requests Implementation",
         description: r.notes,
+        pricing_rule_id: r.id,
+        pricing_rule_code: r.code,
+        ...(implementationType === "Onsite" ? {} : serviceHoursFromRule(r, 1)),
         qty: 1,
         unit_price: r.unit_price,
         frequency: "one-time",

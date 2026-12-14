@@ -1,5 +1,7 @@
+import type { ProposalItem } from "@/types/proposal";
 import type { ContractLineType } from "./contract-lines";
 import type { BusinessOptionTotals } from "./proposal-business-engine";
+import { businessServiceDuration } from "./proposal-implementation-hours";
 
 /** Business commercial codes remain stable when document labels are translated. */
 export function businessContractLineType(code: string | null | undefined): ContractLineType | undefined {
@@ -13,7 +15,11 @@ export function businessContractLineType(code: string | null | undefined): Contr
 }
 
 /** Persist the same commercial amounts and recurrence used by Business documents. */
-export function buildBusinessProposalItemRows(option: BusinessOptionTotals, proposalId?: string | null) {
+export function buildBusinessProposalItemRows(
+  option: BusinessOptionTotals,
+  proposalId?: string | null,
+  previousItems: readonly ProposalItem[] = [],
+) {
   const lines = [
     ...option.software,
     ...(option.api ? [option.api] : []),
@@ -28,6 +34,7 @@ export function buildBusinessProposalItemRows(option: BusinessOptionTotals, prop
     item_code: line.code,
     item_name: line.label,
     description: null,
+    ...businessServiceDuration(line, previousItems),
     qty: line.qty,
     unit_price: line.unitPrice,
     frequency: line.frequency,

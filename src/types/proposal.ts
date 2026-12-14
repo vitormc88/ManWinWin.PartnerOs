@@ -35,6 +35,9 @@ export interface PricingRule {
   active: boolean;
   notes: string | null;
   description?: string | null;
+  /** Service duration per sale unit. */
+  consultancy_hours?: number | null;
+  backoffice_hours?: number | null;
   product_family?: string | null;
   license_model?: string | null;
   applicable_plan?: string | null;
@@ -73,6 +76,9 @@ export interface ProposalItem {
   is_override: boolean;
   is_recurring: boolean;
   sort_order: number;
+  /** Agreed service duration for the whole line, after quantity. */
+  consultancy_hours?: number | null;
+  backoffice_hours?: number | null;
 
   /* ── Structured provenance (renewal plan changes) ────────────────────
    * Persisted so a line can be audited without parsing its description. */

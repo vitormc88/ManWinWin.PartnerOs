@@ -6,7 +6,8 @@ import logoUrl from "@/assets/manwinwin-logo.png";
 import { proposalDocumentTitle, proposalTermLines, PROPOSAL_SUPPORT_EMAIL, PROPOSAL_WEBSITE } from "./proposal-document-control";
 import { brandOpportunityHtml } from "./proposal-document-design";
 import { openProposalPdf } from "./proposal-pdf-window";
-import { explicitServiceHours, implementationScope, serviceQuantity } from "./proposal-service-scope";
+import { consultancyQuantity, explicitServiceHours, implementationScope, serviceQuantity } from "./proposal-service-scope";
+import { sumQuotedConsultancyHours } from "./proposal-implementation-hours";
 
 /**
  * Open a print-friendly window with the proposal rendered as HTML.
@@ -37,14 +38,24 @@ export function buildProposalPrintHtml(proposal: Proposal, items: ProposalItem[]
 
   const software = items.filter((i) => i.category === "software" || i.category === "addon");
   const services = items.filter((i) => i.category === "service" || (i.category === "custom" && !i.is_recurring));
-  const implementation = services.find(item => /^impl_online_p[123]$/.test(item.item_code ?? ""));
-  const implementationHours = explicitServiceHours(implementation?.description) ?? proposal.service_hours;
+  const implementation = services.find(item => /^(impl_(online|light)_p[123]|rci_professional)$/.test(item.item_code ?? ""));
+  const serviceHours = services.map(item => ({
+    consultancy_hours: item.consultancy_hours
+      ?? (item === implementation || item.item_code === "impl_requests" ? explicitServiceHours(item.description) : null)
+      ?? (item === implementation ? proposal.service_hours : null),
+  }));
+  const implementationHours = sumQuotedConsultancyHours(serviceHours);
+  const hasQuotedHours = services.some(item => item.consultancy_hours != null);
   const onsiteDays = proposal.service_days;
   const serviceScope = implementation && proposal.implementation_type === "Onsite"
     ? implementationScope(lang, "onsite", onsiteDays && onsiteDays > 0 ? serviceQuantity(lang, onsiteDays, "day") : undefined)
-    : implementation && proposal.implementation_type === "Online"
-      ? implementationScope(lang, "online", implementationHours && implementationHours > 0 ? serviceQuantity(lang, implementationHours, "hour") : undefined)
-      : "";
+    : implementation && ["Online", "Light Implementation", "RCI Professional"].includes(proposal.implementation_type ?? "")
+      ? implementationScope(lang, "online", implementationHours && implementationHours > 0
+        ? hasQuotedHours ? consultancyQuantity(lang, implementationHours) : serviceQuantity(lang, implementationHours, "hour")
+        : undefined)
+      : hasQuotedHours && implementationHours && implementationHours > 0
+        ? `<p><strong>${esc(consultancyQuantity(lang, implementationHours))}</strong></p>`
+        : "";
   const recurring = items.filter((i) => i.is_recurring);
 
   // Per-section discount presence — drives whether columns appear
@@ -56,8 +67,12 @@ export function buildProposalPrintHtml(proposal: Proposal, items: ProposalItem[]
     const baseLabel = getCommercialItemLabel(it, proposal);
     const labelHasQty = /\(×\d+\)/.test(baseLabel);
     const qtySuffix = it.qty > 1 && !labelHasQty ? ` <span class="muted">×${it.qty}</span>` : "";
-    const description = rawItem.category === "service" || rawItem.category === "custom"
-      ? (rawItem.description || "").replace(/\b(\d+(?:\.\d+)?) (standard )?hours?\b/gi,(_,n,standard)=>`${n} ${lang==="PT"||lang==="ES"?(Number(n)===1?"hora":"horas"):Number(n)===1?"hour":"hours"}${standard?(lang==="PT"?" de implementação":lang==="ES"?" de implementación":" of implementation"):""}`)
+    const recordedDuration = rawItem.category === "service" && rawItem.consultancy_hours != null
+      && explicitServiceHours(rawItem.description) != null;
+    const description = recordedDuration
+      ? serviceQuantity(lang, Number(rawItem.consultancy_hours), "hour")
+      : rawItem.category === "service" || rawItem.category === "custom"
+      ? (rawItem.description || "").replace(/\b(\d+(?:\.\d+)?) (?:(standard|light) )?hours?\b/gi,(_,n,variant)=>`${n} ${lang==="PT"||lang==="ES"?(Number(n)===1?"hora":"horas"):Number(n)===1?"hour":"hours"}${variant?(lang==="PT"?" de implementação":lang==="ES"?" de implementación":" of implementation"):""}`)
       : "";
     return `${esc(baseLabel)}${qtySuffix}${description ? `<br><small class="item-note">${esc(description)}</small>` : ""}`;
   };

@@ -6392,10 +6392,12 @@ export type Database = {
           active: boolean
           applicable_plan: string | null
           applies_to_license_total: boolean
+          backoffice_hours: number | null
           billing_frequency: string | null
           can_override: boolean
           category: string
           code: string
+          consultancy_hours: number | null
           created_at: string
           currency: string
           description: string | null
@@ -6418,10 +6420,12 @@ export type Database = {
           active?: boolean
           applicable_plan?: string | null
           applies_to_license_total?: boolean
+          backoffice_hours?: number | null
           billing_frequency?: string | null
           can_override?: boolean
           category?: string
           code: string
+          consultancy_hours?: number | null
           created_at?: string
           currency?: string
           description?: string | null
@@ -6444,10 +6448,12 @@ export type Database = {
           active?: boolean
           applicable_plan?: string | null
           applies_to_license_total?: boolean
+          backoffice_hours?: number | null
           billing_frequency?: string | null
           can_override?: boolean
           category?: string
           code?: string
+          consultancy_hours?: number | null
           created_at?: string
           currency?: string
           description?: string | null
@@ -6551,9 +6557,11 @@ export type Database = {
         Row: {
           access_type: string | null
           apply_discount_to_renewal: boolean
+          backoffice_hours: number | null
           billable_qty: number | null
           category: string
           change_kind: string | null
+          consultancy_hours: number | null
           created_at: string
           description: string | null
           discount_amount: number
@@ -6589,9 +6597,11 @@ export type Database = {
         Insert: {
           access_type?: string | null
           apply_discount_to_renewal?: boolean
+          backoffice_hours?: number | null
           billable_qty?: number | null
           category?: string
           change_kind?: string | null
+          consultancy_hours?: number | null
           created_at?: string
           description?: string | null
           discount_amount?: number
@@ -6627,9 +6637,11 @@ export type Database = {
         Update: {
           access_type?: string | null
           apply_discount_to_renewal?: boolean
+          backoffice_hours?: number | null
           billable_qty?: number | null
           category?: string
           change_kind?: string | null
+          consultancy_hours?: number | null
           created_at?: string
           description?: string | null
           discount_amount?: number

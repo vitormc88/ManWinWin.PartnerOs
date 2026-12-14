@@ -13,6 +13,7 @@
 
 import type { ProposalItem } from "@/types/proposal";
 import { enrichProposalItem, getItemBaseTotal, getItemNetTotal } from "./proposal-engine";
+import { serviceHourValue } from "./proposal-implementation-hours";
 
 /** Provenance columns that must survive a save → reopen round trip. */
 export const PROPOSAL_ITEM_PROVENANCE_FIELDS = [
@@ -62,6 +63,10 @@ export function buildProposalItemRow(
     is_override: item.is_override,
     is_recurring: item.is_recurring,
     apply_discount_to_renewal: Boolean(item.apply_discount_to_renewal),
+    ...(item.consultancy_hours != null || item.backoffice_hours != null ? {
+      consultancy_hours: serviceHourValue(item.consultancy_hours),
+      backoffice_hours: serviceHourValue(item.backoffice_hours),
+    } : {}),
     sort_order: index,
     // Structured provenance (renewal plan changes) — auditable without
     // parsing descriptions.
@@ -118,6 +123,8 @@ export function proposalItemFromRow(row: ProposalItemRow): ProposalItem {
     is_override: Boolean(r.is_override),
     is_recurring: Boolean(r.is_recurring),
     apply_discount_to_renewal: Boolean(r.apply_discount_to_renewal),
+    consultancy_hours: serviceHourValue(r.consultancy_hours),
+    backoffice_hours: serviceHourValue(r.backoffice_hours),
     sort_order: Number(r.sort_order ?? 0),
     pricing_rule_code: r.pricing_rule_code ?? null,
     pricing_rule_id: r.pricing_rule_id ?? null,

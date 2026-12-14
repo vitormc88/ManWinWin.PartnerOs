@@ -28,6 +28,7 @@ import type {
   ProposalLicenseModel,
 } from "@/types/proposal";
 import { formatEuro } from "@/lib/proposal-i18n";
+import { serviceHourValue } from "@/lib/proposal-implementation-hours";
 import { conflictingTravelLines, detectTravelExpense, TRAVEL_EXPENSES, travelExpenseLabel, travelExpenseNote, type TravelExpense } from "@/lib/proposal-travel-expenses";
 import {
   clampDiscountPct,
@@ -404,6 +405,23 @@ export function BusinessServicesStep({ config, onChange, servicesDiscountMax = P
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
+              {!cs.travelExpense && !detectTravelExpense(cs.label) && (
+                <div className="col-span-12 grid grid-cols-2 gap-2">
+                  {([
+                    ["consultancy_hours", "Consultancy & training (h)"],
+                    ["backoffice_hours", "Backoffice (h)"],
+                  ] as const).map(([field, label]) => (
+                    <Label key={field} className="text-xs">{label}
+                      <Input type="number" min={0} step="any" className="h-8"
+                        value={cs[field] ?? ""} onChange={(e) => {
+                          const next = [...config.implementation.customServices];
+                          next[idx] = { ...cs, [field]: serviceHourValue(e.target.value) };
+                          updImpl("customServices", next);
+                        }} />
+                    </Label>
+                  ))}
+                </div>
+              )}
               {config.implementation.type !== "RCI Business" && (
                 <label className="col-span-12 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   Expense category
