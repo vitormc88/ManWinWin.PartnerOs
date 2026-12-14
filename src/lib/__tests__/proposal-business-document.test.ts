@@ -11,6 +11,7 @@ import {
 import { buildInvestmentSummaryRows } from "@/lib/proposal-business-summary";
 import { buildBusinessProposalPrintHtml } from "@/lib/proposal-business-print";
 import { businessServiceDuration, rciConsultancyHours } from "@/lib/proposal-implementation-hours";
+import { buildBusinessProposalItemRows } from "@/lib/business-proposal-items";
 
 const rule = (
   code: string,
@@ -187,7 +188,7 @@ describe("Business proposal document transparency", () => {
   it("uses two hours per additional session and keeps its unconfirmed backoffice duration empty", () => {
     const cfg: BusinessConfig = { ...resinplastConfig, implementation: { ...resinplastConfig.implementation, liveSessions: 2 } };
     const option = computeBusinessOptions(resinplastRules, cfg, ["keepit"]).keepit!;
-    const serviceItems = option.services.map(line => ({ item_code: line.code, ...businessServiceDuration(line) }));
+    const serviceItems = buildBusinessProposalItemRows(option).filter(line => line.category === "service");
     expect(rciConsultancyHours(serviceItems)).toBe(29);
     const sessions = serviceItems.find(x => x.item_code === "BUS_RCI_LIVE_SESSION");
     expect(sessions?.consultancy_hours).toBe(4);
