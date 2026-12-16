@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
+import { useModuleAccess } from "@/hooks/useModuleAccess";
 import {
   useCategories,
   useDocuments,
@@ -100,7 +101,9 @@ function getFileTypeVariant(fileType: string | null): "default" | "secondary" | 
 }
 
 export default function KnowledgeBase() {
-  const { isAdmin, user, profile, roles } = useAuth();
+  const { isAdmin, isHQ, user, profile, roles } = useAuth();
+  const { canEdit } = useModuleAccess();
+  const canEditResources = isAdmin || (isHQ && canEdit("knowledge_base"));
   const { data: categories = [], isLoading: catLoading } = useCategories();
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const { data: documents = [], isLoading: docLoading, isError: docError, refetch: retryDocuments } = useDocuments(selectedCategoryId);
@@ -202,14 +205,18 @@ export default function KnowledgeBase() {
           <h1 className="text-2xl font-bold text-foreground">Knowledge Base</h1>
           <p className="text-sm text-muted-foreground">Documentation, guides, and resources for the partner ecosystem</p>
         </div>
-        {isAdmin && (
+        {canEditResources && (
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={() => { setEditingCat(null); setShowCatDialog(true); }}>
-              <Plus className="h-4 w-4 mr-1" /> Category
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setShowBulkDialog(true)}>
-              <Files className="h-4 w-4 mr-1" /> Bulk Upload
-            </Button>
+            {isAdmin && (
+              <>
+                <Button variant="outline" size="sm" onClick={() => { setEditingCat(null); setShowCatDialog(true); }}>
+                  <Plus className="h-4 w-4 mr-1" /> Category
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setShowBulkDialog(true)}>
+                  <Files className="h-4 w-4 mr-1" /> Bulk Upload
+                </Button>
+              </>
+            )}
             <Button size="sm" onClick={() => { setEditingDoc(null); setShowDocDialog(true); }}>
               <Plus className="h-4 w-4 mr-1" /> Resource
             </Button>
@@ -478,7 +485,7 @@ export default function KnowledgeBase() {
                                 <Download className="h-3.5 w-3.5" />
                               </Button>
                             )}
-                            {isAdmin && (
+                            {canEditResources && (
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                   <Button aria-label={`Manage resource ${doc.title}`} variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity">
@@ -487,7 +494,7 @@ export default function KnowledgeBase() {
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end">
                                   <DropdownMenuItem onClick={() => { setEditingDoc(doc); setShowDocDialog(true); }}><Pencil className="h-3.5 w-3.5 mr-2" /> Edit</DropdownMenuItem>
-                                  <DropdownMenuItem onClick={() => handleArchiveDoc(doc.id)}><Trash2 className="h-3.5 w-3.5 mr-2" /> Editorial archive…</DropdownMenuItem>
+                                  {isAdmin && <DropdownMenuItem onClick={() => handleArchiveDoc(doc.id)}><Trash2 className="h-3.5 w-3.5 mr-2" /> Editorial archive…</DropdownMenuItem>}
                                 </DropdownMenuContent>
                               </DropdownMenu>
                             )}
@@ -538,7 +545,7 @@ export default function KnowledgeBase() {
                               <Download className="h-3.5 w-3.5" />
                             </Button>
                           )}
-                          {isAdmin && (
+                          {canEditResources && (
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
                                 <Button aria-label={`Manage resource ${doc.title}`} variant="ghost" size="icon" className="h-7 w-7">
@@ -547,7 +554,7 @@ export default function KnowledgeBase() {
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
                                 <DropdownMenuItem onClick={() => { setEditingDoc(doc); setShowDocDialog(true); }}><Pencil className="h-3.5 w-3.5 mr-2" /> Edit</DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => handleArchiveDoc(doc.id)}><Trash2 className="h-3.5 w-3.5 mr-2" /> Editorial archive…</DropdownMenuItem>
+                                {isAdmin && <DropdownMenuItem onClick={() => handleArchiveDoc(doc.id)}><Trash2 className="h-3.5 w-3.5 mr-2" /> Editorial archive…</DropdownMenuItem>}
                               </DropdownMenuContent>
                             </DropdownMenu>
                           )}
@@ -585,7 +592,8 @@ export default function KnowledgeBase() {
       />
 
       <DocumentDialog
-        open={showDocDialog}
+        open={canEditResources && showDocDialog}
+        canChangeVisibility={isAdmin}
         onOpenChange={setShowDocDialog}
         editing={editingDoc}
         categories={categories}
@@ -928,7 +936,7 @@ function CategoryDialog({ open, onOpenChange, editing, categories, onCreate, onU
 }
 
 /* ── Document Dialog ── */
-function DocumentDialog({ open, onOpenChange, editing, categories, onCreate, onUpdate, saving }: any) {
+function DocumentDialog({ open, onOpenChange, editing, categories, onCreate, onUpdate, saving, canChangeVisibility }: any) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [categoryId, setCategoryId] = useState<string>("");
@@ -939,6 +947,7 @@ function DocumentDialog({ open, onOpenChange, editing, categories, onCreate, onU
   const [uploading, setUploading] = useState(false);
   const [fileName, setFileName] = useState("");
   const isEdit = !!editing;
+  const visibilityEditable = !isEdit || canChangeVisibility;
 
   const categoryOptions = buildCategoryOptions(categories);
 
@@ -993,7 +1002,8 @@ function DocumentDialog({ open, onOpenChange, editing, categories, onCreate, onU
     const payload: any = {
       title, description, category_id: categoryId || null,
       file_url: fileUrl, file_type: fileType, file_name: fileName,
-      visibility_scope: visibility, tags: parsedTags,
+      ...(visibilityEditable ? { visibility_scope: visibility } : {}),
+      tags: parsedTags,
     };
     if (isEdit) {
       onUpdate({ id: editing.id, ...payload });
@@ -1049,7 +1059,7 @@ function DocumentDialog({ open, onOpenChange, editing, categories, onCreate, onU
           )}
           <div>
             <Label>Visibility</Label>
-            <Select value={visibility} onValueChange={setVisibility}>
+            <Select value={visibility} onValueChange={setVisibility} disabled={!visibilityEditable}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 {VISIBILITY_OPTIONS.map((v) => <SelectItem key={v.value} value={v.value}>{v.label}</SelectItem>)}

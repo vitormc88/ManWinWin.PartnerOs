@@ -115,7 +115,7 @@ export function useUpdateDocument() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, ...values }: { id: string; title?: string; description?: string; category_id?: string; file_url?: string; visibility_scope?: string; tags?: string[]; is_active?: boolean }) => {
-      const { error } = await supabase.from("documents").update(values).eq("id", id);
+      const { error } = await supabase.from("documents").update(values).eq("id", id).select("id").single();
       if (error) throw error;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["documents"] }),
