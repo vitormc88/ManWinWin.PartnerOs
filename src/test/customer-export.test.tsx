@@ -43,7 +43,7 @@ describe('Customer PDF export',()=>{
   fireEvent.click(screen.getByLabelText('Choose customers'));
   expect(screen.getByText('Download PDF')).toBeDisabled();
   fireEvent.click(screen.getByLabelText('Customer 29',{exact:true}));
-  expect(screen.getByRole('status')).toHaveTextContent('1 customers');
+  expect(screen.getByRole('status')).toHaveTextContent(/^1 customer ·/);
  });
  it('blocks generation when the access check rejects',async()=>{
   const prepare=vi.fn().mockRejectedValue(new Error('Access revoked')),validate=vi.fn(),close=vi.fn();
