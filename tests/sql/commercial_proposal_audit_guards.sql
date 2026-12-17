@@ -31,7 +31,9 @@ do $$ declare data jsonb;p uuid;n uuid;arr numeric;con_updated timestamptz;lic_u
  select total_value,updated_at into arr,con_updated from contracts limit 1;select updated_at into lic_updated from licenses limit 1;
  p:=save_commercial_addition_draft(null,null,data);perform commercial_addition_action(p,'validate');
  assert (select payment_terms from proposals where id=p) like '%Service commencement%';
- perform commercial_addition_action(p,'accept',jsonb_build_object('date',current_date,'evidence_type','purchase_order','reference','QA-SERVICES'));
+ -- Use an in-window date for the fixed offer, independently of the runner clock.
+ perform commercial_addition_action(p,'accept',jsonb_build_object('date',
+   (select proposal_date from proposals where id=p),'evidence_type','purchase_order','reference','QA-SERVICES'));
  assert (select total_value from contracts limit 1)=arr;
  assert (select updated_at from contracts limit 1)=con_updated,'Services must not alter contract header';
  assert not (select requires_license_activation from commercial_addition_fulfillments where proposal_id=p);
@@ -69,7 +71,7 @@ do $$ declare p uuid;data jsonb;begin
  data:=pg_temp.combined_payload();p:=save_commercial_addition_draft(null,null,data);perform commercial_addition_action(p,'validate');
  begin perform commercial_addition_action(p,'sent','{"date":"2000-01-01"}');raise exception 'QA expected chronology guard';
  exception when others then if sqlerrm like '%QA expected%' then raise;end if;assert sqlerrm like 'INVALID_DATE:%';end;
- perform commercial_addition_action(p,'sent',jsonb_build_object('date',current_date));assert (select status from proposals where id=p)='Sent';
+ perform commercial_addition_action(p,'sent',jsonb_build_object('date',(select proposal_date from proposals where id=p)));assert (select status from proposals where id=p)='Sent';
 end $$;
 rollback;
 \echo 'PASS A05: historical send before document date rejected; valid send preserved'
@@ -78,7 +80,8 @@ begin;
 do $$ declare p uuid;data jsonb;details jsonb;begin
  data:=jsonb_set(pg_temp.combined_payload(),'{business_config,commercial_addition,selection,commercial,validityDays}','1');
  p:=save_commercial_addition_draft(null,null,data);perform commercial_addition_action(p,'validate');
- details:=jsonb_build_object('date',current_date,'evidence_type','purchase_order','reference','QA-EXPIRED');
+ details:=jsonb_build_object('date',(select proposal_date+validity_days+1 from proposals where id=p),
+   'evidence_type','purchase_order','reference','QA-EXPIRED');
  begin perform commercial_addition_action(p,'accept',details);raise exception 'QA expected expiry guard';
  exception when others then if sqlerrm like '%QA expected%' then raise;end if;assert sqlerrm like 'VALIDITY_EXPIRED:%';end;
  perform set_config('request.jwt.claim.sub','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',true);
