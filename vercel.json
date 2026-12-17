@@ -4,5 +4,10 @@
       "source": "/((?!assets/|.*\\.).*)",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "engineering/ce005-quality-gate": false
+    }
+  }
 }
