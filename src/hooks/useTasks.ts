@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { isSameLocalDay } from "@/lib/date-format";
@@ -250,7 +250,64 @@ export function useTeamWorkload() {
 
 /* ----- Mutations dispatched to underlying tables ----- */
 
-type ActionTarget = { source: TaskSource; source_id: string; raw_id: string };
+const exactCount = { count: "exact" } as const;
+
+async function confirmTaskWrite(write: PromiseLike<{ error: unknown; count: number | null }>) {
+  const { error, count } = await write;
+  if (error) throw error;
+  if (count !== 1) throw new Error("No task change was confirmed. Refresh the list and try again.");
+}
+
+async function updatePartnerAction(taskId: string, patch: { status?: string; due_date?: string }) {
+  const [, noteId, actionId] = taskId.split(":");
+  const { data, error } = await supabase.from("partner_notes").select("action_items").eq("id", noteId).single();
+  if (error) throw error;
+  const items = data?.action_items;
+  const matches = (item: unknown): item is { id: string } =>
+    !!item && typeof item === "object" && "id" in item && item.id === actionId;
+  if (!Array.isArray(items) || !items.some(matches)) {
+    throw new Error("No task change was confirmed. The action item is no longer available.");
+  }
+  const next = items.map(item => matches(item) ? { ...item, ...patch } : item);
+  await confirmTaskWrite(supabase.from("partner_notes").update({ action_items: next }, exactCount)
+    .eq("id", noteId).contains("action_items", [{ id: actionId }]));
+}
+
+async function optimisticallyChangeTask(
+  qc: QueryClient,
+  id: string,
+  update: (task: UnifiedTask) => UnifiedTask | null,
+) {
+  const filters = { queryKey: ["unified_tasks"] };
+  await qc.cancelQueries(filters);
+  const rollbacks = qc.getQueriesData<UnifiedTask[]>(filters).flatMap(([key, tasks]) => {
+    const index = tasks?.findIndex(task => task.id === id) ?? -1;
+    if (index < 0) return [];
+    const previous = tasks[index];
+    const query = qc.getQueryCache().find({ queryKey: key, exact: true });
+    const updated = update(previous);
+    const optimistic = qc.setQueryData<UnifiedTask[]>(key, updated
+      ? tasks.map(task => task.id === id ? updated : task)
+      : tasks.filter(task => task.id !== id));
+    const optimisticRow = optimistic?.find(task => task.id === id);
+    return [() => {
+      // Ignore a replaced or cleared query, including on an identity change.
+      if (!query || qc.getQueryCache().get(query.queryHash) !== query) return;
+      qc.setQueryData<UnifiedTask[]>(key, current => {
+        if (!current) return current;
+        const row = current.find(task => task.id === id);
+        // Keep a newer row or optimistic change from another action.
+        if (row !== optimisticRow) return current;
+        if (row) return current.map(task => task.id === id ? previous : task);
+        const nextId = tasks[index + 1]?.id;
+        const nextIndex = current.findIndex(task => task.id === nextId);
+        const at = nextIndex >= 0 ? nextIndex : Math.min(index, current.length);
+        return [...current.slice(0, at), previous, ...current.slice(at)];
+      });
+    }];
+  });
+  return { rollback: () => rollbacks.forEach(restore => restore()) };
+}
 
 function parseRawId(taskId: string) {
   // task ids are "<prefix>:<uuid>" or "partner_action:<noteId>:<actionId>"
@@ -263,32 +320,19 @@ export function useCompleteTask() {
     mutationFn: async (task: UnifiedTask) => {
       const now = new Date().toISOString();
       if (task.source === "manual") {
-        await supabase.from("manual_tasks").update({ status: "Done", completed_at: now }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("manual_tasks").update({ status: "Done", completed_at: now }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("lead:")) {
-        await supabase.from("lead_tasks").update({ status: "Done", completed_at: now }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("lead_tasks").update({ status: "Done", completed_at: now }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("pipeline:")) {
-        await supabase.from("deal_tasks").update({ status: "Done", is_completed: true, completed_at: now }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("deal_tasks").update({ status: "Done", is_completed: true, completed_at: now }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("partner_action:")) {
-        const [noteId, actionId] = task.id.replace("partner_action:", "").split(":");
-        const { data } = await supabase.from("partner_notes").select("action_items").eq("id", noteId).single();
-        const items = (data?.action_items as any[] | undefined) || [];
-        const next = items.map((a) => (a.id === actionId ? { ...a, status: "Done" } : a));
-        await supabase.from("partner_notes").update({ action_items: next as any }).eq("id", noteId);
+        await updatePartnerAction(task.id, { status: "Done" });
       } else {
         throw new Error("This task is auto-generated from another module. Open the related record to act on it.");
       }
     },
-    onMutate: async (task: UnifiedTask) => {
-      await qc.cancelQueries({ queryKey: ["unified_tasks"] });
-      const snapshots = qc.getQueriesData<UnifiedTask[]>({ queryKey: ["unified_tasks"] });
-      qc.setQueriesData<UnifiedTask[]>({ queryKey: ["unified_tasks"] }, (old) =>
-        (old || []).filter((t) => t.id !== task.id),
-      );
-      return { snapshots };
-    },
-    onError: (_e, _task, ctx) => {
-      ctx?.snapshots?.forEach(([key, data]) => qc.setQueryData(key, data));
-    },
+    onMutate: task => optimisticallyChangeTask(qc, task.id, () => null),
+    onError: (_error, _input, context) => context?.rollback(),
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ["unified_tasks"] });
       qc.invalidateQueries({ queryKey: ["unified_tasks_focus"] });
@@ -303,17 +347,13 @@ export function useUncompleteTask() {
   return useMutation({
     mutationFn: async (task: UnifiedTask) => {
       if (task.source === "manual") {
-        await supabase.from("manual_tasks").update({ status: "Pending", completed_at: null }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("manual_tasks").update({ status: "Pending", completed_at: null }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("lead:")) {
-        await supabase.from("lead_tasks").update({ status: "Pending", completed_at: null }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("lead_tasks").update({ status: "Pending", completed_at: null }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("pipeline:")) {
-        await supabase.from("deal_tasks").update({ status: "Pending", is_completed: false, completed_at: null }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("deal_tasks").update({ status: "Pending", is_completed: false, completed_at: null }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("partner_action:")) {
-        const [noteId, actionId] = task.id.replace("partner_action:", "").split(":");
-        const { data } = await supabase.from("partner_notes").select("action_items").eq("id", noteId).single();
-        const items = (data?.action_items as any[] | undefined) || [];
-        const next = items.map((a) => (a.id === actionId ? { ...a, status: "Open" } : a));
-        await supabase.from("partner_notes").update({ action_items: next as any }).eq("id", noteId);
+        await updatePartnerAction(task.id, { status: "Open" });
       } else {
         throw new Error("Cannot undo auto-generated task.");
       }
@@ -330,32 +370,19 @@ export function useRescheduleTask() {
   return useMutation({
     mutationFn: async ({ task, due_date }: { task: UnifiedTask; due_date: string }) => {
       if (task.source === "manual") {
-        await supabase.from("manual_tasks").update({ due_date }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("manual_tasks").update({ due_date }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("lead:")) {
-        await supabase.from("lead_tasks").update({ due_date }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("lead_tasks").update({ due_date }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("pipeline:")) {
-        await supabase.from("deal_tasks").update({ due_date }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("deal_tasks").update({ due_date }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("partner_action:")) {
-        const [noteId, actionId] = task.id.replace("partner_action:", "").split(":");
-        const { data } = await supabase.from("partner_notes").select("action_items").eq("id", noteId).single();
-        const items = (data?.action_items as any[] | undefined) || [];
-        const next = items.map((a) => (a.id === actionId ? { ...a, due_date } : a));
-        await supabase.from("partner_notes").update({ action_items: next as any }).eq("id", noteId);
+        await updatePartnerAction(task.id, { due_date });
       } else {
         throw new Error("Auto tasks cannot be rescheduled here.");
       }
     },
-    onMutate: async ({ task, due_date }) => {
-      await qc.cancelQueries({ queryKey: ["unified_tasks"] });
-      const snapshots = qc.getQueriesData<UnifiedTask[]>({ queryKey: ["unified_tasks"] });
-      qc.setQueriesData<UnifiedTask[]>({ queryKey: ["unified_tasks"] }, (old) =>
-        (old || []).map((t) => (t.id === task.id ? { ...t, due_date } : t)),
-      );
-      return { snapshots };
-    },
-    onError: (_e, _v, ctx) => {
-      ctx?.snapshots?.forEach(([key, data]) => qc.setQueryData(key, data));
-    },
+    onMutate: ({ task, due_date }) => optimisticallyChangeTask(qc, task.id, row => ({ ...row, due_date })),
+    onError: (_error, _input, context) => context?.rollback(),
     onSettled: () => qc.invalidateQueries({ queryKey: ["unified_tasks"] }),
   });
 }
@@ -365,26 +392,17 @@ export function useAssignTask() {
   return useMutation({
     mutationFn: async ({ task, owner_user_id }: { task: UnifiedTask; owner_user_id: string }) => {
       if (task.source === "manual") {
-        await supabase.from("manual_tasks").update({ owner_user_id }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("manual_tasks").update({ owner_user_id }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("lead:")) {
-        await supabase.from("lead_tasks").update({ assigned_user_id: owner_user_id }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("lead_tasks").update({ assigned_user_id: owner_user_id }, exactCount).eq("id", parseRawId(task.id)));
       } else if (task.id.startsWith("pipeline:")) {
-        await supabase.from("deal_tasks").update({ assigned_user_id: owner_user_id }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("deal_tasks").update({ assigned_user_id: owner_user_id }, exactCount).eq("id", parseRawId(task.id)));
       } else {
         throw new Error("This task type can't be reassigned from here.");
       }
     },
-    onMutate: async ({ task, owner_user_id }) => {
-      await qc.cancelQueries({ queryKey: ["unified_tasks"] });
-      const snapshots = qc.getQueriesData<UnifiedTask[]>({ queryKey: ["unified_tasks"] });
-      qc.setQueriesData<UnifiedTask[]>({ queryKey: ["unified_tasks"] }, (old) =>
-        (old || []).map((t) => (t.id === task.id ? { ...t, owner_user_id } : t)),
-      );
-      return { snapshots };
-    },
-    onError: (_e, _v, ctx) => {
-      ctx?.snapshots?.forEach(([key, data]) => qc.setQueryData(key, data));
-    },
+    onMutate: ({ task, owner_user_id }) => optimisticallyChangeTask(qc, task.id, row => ({ ...row, owner_user_id })),
+    onError: (_error, _input, context) => context?.rollback(),
     onSettled: () => qc.invalidateQueries({ queryKey: ["unified_tasks"] }),
   });
 }
@@ -403,10 +421,7 @@ export function useUpdateTaskStatus() {
       const completedAt = status === "Completed" ? now : null;
 
       if (task.source === "manual") {
-        await supabase
-          .from("manual_tasks")
-          .update({ task_status: status as any, completed_at: completedAt } as any)
-          .eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("manual_tasks").update({ task_status: status as any, completed_at: completedAt } as any, exactCount).eq("id", parseRawId(task.id)));
         return;
       }
       // Map to legacy values supported by lead_tasks / deal_tasks
@@ -415,33 +430,23 @@ export function useUpdateTaskStatus() {
         status === "In Progress" ? "In Progress" :
         "Pending";
       if (task.id.startsWith("lead:")) {
-        await supabase.from("lead_tasks").update({ status: legacy, completed_at: completedAt }).eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("lead_tasks").update({ status: legacy, completed_at: completedAt }, exactCount).eq("id", parseRawId(task.id)));
         return;
       }
       if (task.id.startsWith("pipeline:") && !task.id.startsWith("pipeline:deal_stalled")) {
-        await supabase
-          .from("deal_tasks")
-          .update({ status: legacy, is_completed: status === "Completed", completed_at: completedAt })
-          .eq("id", parseRawId(task.id));
+        await confirmTaskWrite(supabase.from("deal_tasks").update({ status: legacy, is_completed: status === "Completed", completed_at: completedAt }, exactCount).eq("id", parseRawId(task.id)));
         return;
       }
       throw new Error("This task is auto-generated and cannot change status here.");
     },
-    onMutate: async ({ task, status }) => {
-      await qc.cancelQueries({ queryKey: ["unified_tasks"] });
-      const snapshots = qc.getQueriesData<UnifiedTask[]>({ queryKey: ["unified_tasks"] });
+    onMutate: ({ task, status }) => {
       const mapped: TaskStatus =
         status === "Completed" ? "done" :
         status === "In Progress" ? "in_progress" :
         status === "Waiting" ? "waiting" : "open";
-      qc.setQueriesData<UnifiedTask[]>({ queryKey: ["unified_tasks"] }, (old) =>
-        (old || []).map((t) => (t.id === task.id ? { ...t, status: mapped } : t)),
-      );
-      return { snapshots };
+      return optimisticallyChangeTask(qc, task.id, row => ({ ...row, status: mapped }));
     },
-    onError: (_e, _v, ctx) => {
-      ctx?.snapshots?.forEach(([key, data]) => qc.setQueryData(key, data));
-    },
+    onError: (_error, _input, context) => context?.rollback(),
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ["unified_tasks"] });
       qc.invalidateQueries({ queryKey: ["unified_tasks_focus"] });
@@ -566,8 +571,7 @@ export function useDeleteManualTask() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from("manual_tasks").delete().eq("id", id);
-      if (error) throw error;
+      await confirmTaskWrite(supabase.from("manual_tasks").delete(exactCount).eq("id", id));
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["unified_tasks"] }),
   });
