@@ -1,5 +1,6 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import Pipeline from "../Pipeline";
 const state = vi.hoisted(() => ({ editable: true, failed: false }));
@@ -59,9 +60,6 @@ vi.mock("@/hooks/useDealsHealth", () => ({
 vi.mock("@/hooks/useAssignableUsers", () => ({
   useAllProfilesMap: () => ({ data: {} }),
 }));
-vi.mock("@tanstack/react-query", () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
-}));
 vi.mock("@/hooks/useAgreedNextSteps", () => ({
   useLogStageGateOverride: () => ({ mutateAsync: vi.fn() }),
 }));
@@ -76,12 +74,18 @@ beforeEach(() => {
   state.editable = true;
   state.failed = false;
 });
-const mount = () =>
-  render(
-    <MemoryRouter>
-      <Pipeline />
-    </MemoryRouter>,
+const mount = () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <Pipeline />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
+};
 describe("Sales pipeline browsing and safeguards", () => {
   it("keeps long stages inside a keyboard-accessible scroll area", () => {
     mount();
