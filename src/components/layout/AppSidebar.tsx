@@ -91,8 +91,8 @@ const partnerOpsNav = [
     children: [{ title: "Learning Analytics", url: "/academy/analytics", icon: BarChart3 }],
   },
   { title: "Certifications", url: "/certifications", icon: Award },
-  { title: "Tiers", url: "/tiers", icon: Shield },
-  { title: "Performance", url: "/performance", icon: Zap },
+  { title: "Tiers (Demo)", url: "/tiers", icon: Shield },
+  { title: "Performance (Demo)", url: "/performance", icon: Zap },
 ];
 
 const resourcesNav = [
