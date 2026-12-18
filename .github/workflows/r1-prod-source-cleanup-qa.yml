@@ -6,9 +6,12 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/r1-prod-source-cleanup-qa.yml'
+      - 'tests/ci/check_r1_scaffold.py'
+      - 'tests/ci/test_r1_scaffold.py'
       - 'drizzle/**'
       - 'drizzle.config.ts'
       - 'package.json'
+      - 'package-lock.json'
       - 'bun.lock'
       - 'src/**'
       - 'tests/sql/fin02/**'
@@ -49,13 +52,14 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The structural policy compares against an immutable commit in main's history.
+          fetch-depth: 0
       - name: Check merged candidate tree without secrets or DB calls
         shell: bash
         run: |
           set -euo pipefail
-          test ! -f drizzle.config.ts
-          test ! -d drizzle/migrations
-          test ! -f drizzle/schema.ts
+          python3 tests/ci/check_r1_scaffold.py
           test -f src/components/BrandLoadingMark.tsx
           test -f src/components/BrandLoadingMark.css
           test -f src/components/BrandMark.tsx
@@ -67,15 +71,7 @@ jobs:
           grep -Fq '"/partneros-mark.svg"' src/components/BrandMark.tsx
           test -f tests/sql/fin02/fin02_test_dual_journal_preflight.sql
           test -f tests/sql/fin02/fin02_test_dual_journal_postflight.sql
-          python3 - <<'PY'
-          import json
-          with open("package.json", encoding="utf-8") as f:
-              package=json.load(f)
-          deps={**package.get("dependencies",{}),**package.get("devDependencies",{})}
-          unexpected={"drizzle-kit","drizzle-orm","postgres"}&deps.keys()
-          assert not unexpected, f"Unexpected Lovable migration tool dependencies: {unexpected}"
-          print("PASS: Unrequested Lovable scaffold removed; PR49 loading and PR51 transparent branding retained")
-          PY
+          echo "PASS: Approved scaffold preserved; PR49 loading, PR51 branding and FIN02 evidence retained"
   frontend-regression:
     name: TypeScript, auth brand regression and Vite build
     runs-on: ubuntu-latest
