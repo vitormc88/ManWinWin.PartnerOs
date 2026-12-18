@@ -1,9 +1,10 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState, ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Session, User } from "@supabase/supabase-js";
 import { useQueryClient } from "@tanstack/react-query";
 import { getAuthFlowState } from "@/lib/auth-flow";
-import { setQueryScope } from "@/lib/query-scope";
+import { ANONYMOUS_SCOPE, getQueryScope, setQueryScope } from "@/lib/query-scope";
+import { clearOnboardingDraft, discardOnboardingDraftOutside, onboardingDraftScope, removeLegacyOnboardingDraft } from "@/lib/client-onboarding-draft";
 
 
 interface Profile {
@@ -79,6 +80,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    removeLegacyOnboardingDraft();
+    const syncIdentity = (nextUserId?: string) => {
+      const previousIdentity = getQueryScope();
+      if (!nextUserId || (previousIdentity !== ANONYMOUS_SCOPE && previousIdentity !== nextUserId)) {
+        clearOnboardingDraft();
+      }
+      return setQueryScope(nextUserId ?? null, queryClient);
+    };
     const syncAuthFlow = () => {
       const flow = getAuthFlowState();
       setIsInviteOrRecoveryFlow(flow.shouldForcePasswordSetup);
@@ -92,7 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const flow = syncAuthFlow();
         // Synchronously discard every cache entry + derived state belonging to
         // the previous identity BEFORE the next protected render happens.
-        const scopeChanged = setQueryScope(session?.user?.id ?? null, queryClient);
+        const scopeChanged = syncIdentity(session?.user?.id);
         if (scopeChanged) {
           setProfile(null);
           setRoles([]);
@@ -148,7 +157,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     supabase.auth.getSession().then(({ data: { session } }) => {
       syncAuthFlow();
-      setQueryScope(session?.user?.id ?? null, queryClient);
+      syncIdentity(session?.user?.id);
       setSession(session);
       setUser(session?.user ?? null);
       if (session?.user) {
@@ -183,7 +192,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isHQ = profile?.is_hq === true && roles.some(r => ["hq_admin", "hq_standard"].includes(r));
   const isAdmin = roles.includes("hq_admin") && profile?.is_hq === true;
 
+  useLayoutEffect(() => {
+    if (isAuthReady && !isLoading && profile?.id === user?.id) {
+      discardOnboardingDraftOutside(onboardingDraftScope(user?.id, profile, isHQ));
+    }
+  }, [user?.id, profile, isHQ, isAuthReady, isLoading]);
+
   const signOut = async () => {
+    clearOnboardingDraft();
     // Reset scoped state first so nothing from this identity can be rendered
     // (or refetched) while the sign-out request is in flight.
     setProfile(null);
