@@ -1,8 +1,6 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
-import userEvent from "@testing-library/user-event";
-import { waitFor } from "@testing-library/react";
 import LeadDetail from "../LeadDetail";
 const state = vi.hoisted(() => ({
   hq: true,
@@ -120,9 +118,11 @@ describe("Incoming lead progressive disclosure", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Routing reason")).not.toBeInTheDocument();
   });
-  it("keeps discovery reachable and uses neutral wording for unknown information", async () => {
+  it("keeps discovery reachable and uses neutral wording for unknown information", () => {
     mount();
-    await userEvent.click(screen.getByRole("tab", { name: "Qualification" }));
+    const qualification = screen.getByRole("tab", { name: "Qualification" });
+    fireEvent.keyDown(qualification, { key: "Enter" });
+    expect(qualification).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Information to confirm")).toBeInTheDocument();
     expect(screen.queryByText("Potential risks")).not.toBeInTheDocument();
     expect(
@@ -131,29 +131,34 @@ describe("Incoming lead progressive disclosure", () => {
     expect(
       screen.getByText("Discovery workspace retained"),
     ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /^Interest/ }));
-    await userEvent.click(
-      screen.getByRole("button", { name: "Qualification help" }),
-    );
+    const interest = screen.getByText("Interest", { selector: "button span", exact: true });
+    expect(interest.closest("button")).toHaveAccessibleName(/^Interest/);
+    fireEvent.click(interest);
+    fireEvent.click(screen.getByText("Qualification help", { selector: "button", exact: true }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Working on Interest");
   });
-  it("retains autosave after moving internal notes into overview", async () => {
-    mount();
-    const field = screen.getByPlaceholderText(
-      "Add internal notes about this lead…",
-    );
-    fireEvent.change(field, { target: { value: "Contact needs a follow-up" } });
-    await waitFor(
-      () =>
-        expect(state.mutate).toHaveBeenCalledWith(
-          expect.objectContaining({
-            id: "lead",
-            notes: "Contact needs a follow-up",
-            status: "New",
-          }),
-          expect.any(Object),
-        ),
-      { timeout: 3000 },
-    );
+  it("retains autosave after moving internal notes into overview", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      mount();
+      const field = screen.getByPlaceholderText("Add internal notes about this lead…");
+      fireEvent.change(field, { target: { value: "Contact needs a follow-up" } });
+
+      act(() => vi.advanceTimersByTime(1499));
+      expect(state.mutate).not.toHaveBeenCalled();
+
+      act(() => vi.advanceTimersByTime(1));
+      expect(state.mutate).toHaveBeenCalledTimes(1);
+      expect(state.mutate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "lead",
+          notes: "Contact needs a follow-up",
+          status: "New",
+        }),
+        expect.any(Object),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

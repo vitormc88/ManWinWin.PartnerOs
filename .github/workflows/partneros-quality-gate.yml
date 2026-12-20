@@ -1,0 +1,103 @@
+name: PartnerOS quality gate
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: R1 scaffold policy tests
+        run: python3 -B tests/ci/test_r1_scaffold.py -v
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.24.0'
+      - name: Clean install and verify lockfile integrity
+        run: |
+          node --version
+          npm --version
+          sha256sum package-lock.json > "$RUNNER_TEMP/partneros-lock.sha256"
+          npm ci --no-audit --no-fund
+          sha256sum --check "$RUNNER_TEMP/partneros-lock.sha256"
+          git diff --exit-code HEAD -- package.json package-lock.json bun.lock
+      - name: TypeScript
+        run: ./node_modules/.bin/tsc --noEmit -p tsconfig.app.json
+      - name: Production build
+        run: npm run build
+      - name: Supabase environment guards
+        run: npm test -- --maxWorkers=1 src/lib/__tests__/supabase-env.test.ts
+      - name: Full Vitest suite
+        # The validated Node 22 npm baseline uses one worker to avoid UI timing contention.
+        run: npm test -- --maxWorkers=1
+
+  synthetic-sql:
+    name: Isolated financial and authorization SQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Commercial proposal audit and lifecycle regressions
+        env:
+          POSTGRES_IMAGE: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49 # 17.12
+        run: |
+          # The runner reads the SQL through read-only mounts. PostgreSQL has
+          # no published ports, external network interface, or shared credentials.
+          container=$(docker run --detach --network none \
+            --env POSTGRES_HOST_AUTH_METHOD=trust \
+            --env POSTGRES_DB=additions_qa \
+            --mount "type=bind,src=$PWD/tests/sql,dst=/repo/tests/sql,readonly" \
+            --mount "type=bind,src=$PWD/supabase/migrations,dst=/repo/supabase/migrations,readonly" \
+            "$POSTGRES_IMAGE")
+          cleanup() {
+            if [ "$?" -ne 0 ]; then
+              docker logs --tail 100 "$container" || true
+            fi
+            docker rm --force --volumes "$container" >/dev/null || true
+          }
+          trap cleanup EXIT
+
+          # The image's initialization server listens on a Unix socket only.
+          # Checking loopback TCP waits for the final server after initialization.
+          for attempt in {1..30}; do
+            if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres -d additions_qa; then
+              docker exec "$container" psql -X -U postgres -d additions_qa \
+                -v ON_ERROR_STOP=1 -f /repo/tests/sql/commercial_proposal_audit_qa.sql
+              exit
+            fi
+            sleep 2
+          done
+          echo "::error::Disposable PostgreSQL did not become ready"
+          exit 1
+
+  quality:
+    name: PartnerOS quality
+    if: ${{ always() }}
+    needs: [frontend, synthetic-sql]
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require each validation job to succeed
+        env:
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          SQL_RESULT: ${{ needs.synthetic-sql.result }}
+        run: |
+          printf 'Frontend validation: %s\nIsolated SQL: %s\n' "$FRONTEND_RESULT" "$SQL_RESULT"
+          if [ "$FRONTEND_RESULT" != success ] || [ "$SQL_RESULT" != success ]; then
+            echo "::error::PartnerOS quality requires both validation jobs to succeed"
+            exit 1
+          fi

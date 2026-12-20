@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   conversionReadiness,
   engagementChip,
@@ -23,6 +23,12 @@ import { dealStageGate, leadToOpportunityGate, requiresDedicatedWorkflow, stageL
 const at = (iso: string) => ({ performed_at: iso });
 
 describe("outreach engagement", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-08-22T10:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
   it("starts with no outreach", () => {
     expect(engagementChip([]).label).toBe("No outreach yet");
   });
