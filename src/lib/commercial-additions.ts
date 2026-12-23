@@ -66,8 +66,10 @@ export interface AdditionPayment {
   activation: "" | "full_payment" | "award_payment" | "on_award";
   reference: string;
 }
+export const ADDITION_LANGUAGES = ["PT", "EN", "ES"] as const;
+export type AdditionLanguage = typeof ADDITION_LANGUAGES[number];
 export interface AdditionCommercial {
-  version: 2; language: "PT" | "EN"; proposalDate: string; validityDays: number;
+  version: 2; language: AdditionLanguage; proposalDate: string; validityDays: number;
   adjustments: Record<string, AdditionAdjustment>;
   payment: AdditionPayment;
 }
@@ -263,7 +265,7 @@ export function calculateAddition(b: AdditionBaseline, s: AdditionSelection, rul
   const q = calculateCatalogueAddition(b, s, rules), c = s.commercial;
   if (!c) return q;
   const blockers = [...q.blockers];
-  if (c.version !== 2 || !["PT", "EN"].includes(c.language) || !utcDay(c.proposalDate)
+  if (c.version !== 2 || !ADDITION_LANGUAGES.includes(c.language) || !utcDay(c.proposalDate)
     || !Number.isSafeInteger(c.validityDays) || c.validityDays < 1 || c.validityDays > 365) blockers.push("Review proposal language, date and validity (1–365 days).");
   const payment = c.payment;
   if (!payment || !["award", "split"].includes(payment.invoice) || !["full_payment", "award_payment", "on_award"].includes(payment.activation)
@@ -318,7 +320,7 @@ export function readAdditionDraft(row: { business_config?: unknown } | null | un
     || !draft.rules.every(value => { const r = record(value); return typeof r.code === "string" && typeof r.unit_type === "string" && typeof r.currency === "string" && typeof r.active === "boolean"; })) return null;
   if (s.commercial != null) {
     const c = record(s.commercial), p = record(c.payment), adjustments = record(c.adjustments);
-    if (c.version !== 2 || !["PT", "EN"].includes(String(c.language)) || typeof c.proposalDate !== "string" || typeof c.validityDays !== "number"
+    if (c.version !== 2 || !ADDITION_LANGUAGES.some(language => language === c.language) || typeof c.proposalDate !== "string" || typeof c.validityDays !== "number"
       || !c.adjustments || Array.isArray(c.adjustments) || !c.payment
       || !["invoice", "activation", "reference"].every(k => typeof p[k] === "string")
       || !["awardPercent", "awardDueDays", "installationDueDays"].every(k => typeof p[k] === "number")

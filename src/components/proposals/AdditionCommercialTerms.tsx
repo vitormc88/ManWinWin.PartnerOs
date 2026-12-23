@@ -6,7 +6,7 @@ import { useState } from "react";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import { upfrontAdditionPayment } from "@/lib/commercial-addition-terms";
 import { additionMoney } from "@/lib/commercial-addition-documents";
-import type { AdditionCommercial, AdditionLine, AdditionAdjustment } from "@/lib/commercial-additions";
+import type { AdditionCommercial, AdditionLanguage, AdditionLine, AdditionAdjustment } from "@/lib/commercial-additions";
 import { groupAdditionLines } from "@/lib/commercial-proposal-journey";
 
 export function AdditionCommercialTerms({ value, lines, isHQ, maxDiscount, onChange, section = "all", priceBasisReady = true, periodReady = true, issues = [] }: {
@@ -28,7 +28,7 @@ export function AdditionCommercialTerms({ value, lines, isHQ, maxDiscount, onCha
     <h3 className="font-semibold">{section === "prices" ? "Prices & discounts" : section === "payment" ? "Document & payment" : "Prices, discounts & payment"}</h3>
     <p className="text-xs text-muted-foreground">{section === "payment" ? "Choose the document settings and proposed payment conditions. HQ authorizes credit activation." : "Negotiated tariffs and offers require justification. HQ authorizes tariff changes; discounts must stay within your authorization."}</p>
     {section !== "prices" ? <div className="grid sm:grid-cols-3 gap-3">
-      <div><Label htmlFor="addition-language">Document language</Label><select id="addition-language" className="w-full h-10 border rounded px-2 bg-background" value={value.language} onChange={e=>onChange({...value,language:e.target.value as "PT"|"EN"})}><option value="PT">Português</option><option value="EN">English</option></select></div>
+      <div><Label htmlFor="addition-language">Document language</Label><select id="addition-language" className="w-full h-10 border rounded px-2 bg-background" value={value.language} onChange={e=>onChange({...value,language:e.target.value as AdditionLanguage})}><option value="PT">Português</option><option value="EN">English</option><option value="ES">Español</option></select></div>
       <div><Label htmlFor="addition-proposal-date">Proposal date</Label><Input {...errorProps("addition-proposal-date")} id="addition-proposal-date" type="date" value={value.proposalDate} onChange={e=>onChange({...value,proposalDate:e.target.value})}/>{errorText("addition-proposal-date")}</div>
       <div><Label htmlFor="addition-validity">Validity (days)</Label><Input {...errorProps("addition-validity")} id="addition-validity" type="number" min={1} max={365} value={value.validityDays} onChange={e=>onChange({...value,validityDays:Number(e.target.value)})}/>{errorText("addition-validity")}</div>
     </div> : null}

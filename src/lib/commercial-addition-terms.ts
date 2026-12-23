@@ -1,4 +1,4 @@
-import type { AdditionCommercial, AdditionPayment } from "./commercial-additions";
+import type { AdditionCommercial, AdditionLanguage, AdditionPayment } from "./commercial-additions";
 
 const LEGACY_UPFRONT_REFERENCE = "Proposed terms: 100% upfront; activation after full payment";
 export const PROPOSED_PAYMENT_REFERENCE = "Proposed conditions in this proposal";
@@ -8,7 +8,26 @@ export function upfrontAdditionPayment(previous: AdditionPayment): AdditionPayme
     reference: previous.reference.trim() && !isGeneratedPaymentReference(previous.reference) ? previous.reference : PROPOSED_PAYMENT_REFERENCE };
 }
 
-export function additionPaymentText(p: AdditionPayment, language: "PT" | "EN", servicesOnly = false) {
+export function additionPaymentText(p: AdditionPayment, language: AdditionLanguage, servicesOnly = false) {
+  if (language === "ES") {
+    if (!["award", "split"].includes(p.invoice) || !["full_payment", "award_payment", "on_award"].includes(p.activation)) {
+      return "Condiciones de pago y activación pendientes de acordar.";
+    }
+    const due = (days: number) => days === 0 ? "pago inmediato" : `pago en un plazo de ${days} días`;
+    const percent = (value: number) => String(value).replace(".", ",");
+    const installationPercent = Math.round((100 - p.awardPercent) * 100) / 100;
+    const invoice = p.invoice === "split"
+      ? `Facturación del ${percent(p.awardPercent)}% en la adjudicación, ${due(p.awardDueDays)}.\nFacturación del ${percent(installationPercent)}% restante en la instalación, ${due(p.installationDueDays)}.`
+      : `Facturación del 100% en la adjudicación, ${due(p.awardDueDays)}.`;
+    const subject = servicesOnly ? "Inicio de los servicios" : "Activación";
+    const activation = p.activation === "full_payment" ? `${subject} tras confirmar el pago íntegro.`
+      : p.activation === "award_payment" ? `${subject} tras confirmar el pago de la factura de adjudicación.`
+      : `${subject} tras la adjudicación y la autorización de las condiciones de crédito por la central, sin pago anticipado.`;
+    const reference = isGeneratedPaymentReference(p.reference)
+      ? "Condiciones propuestas en este documento, sujetas a aceptación."
+      : `Referencia comercial: ${p.reference}`;
+    return `${invoice}\n${activation}\n${reference}`;
+  }
   if (!["award", "split"].includes(p.invoice) || !["full_payment", "award_payment", "on_award"].includes(p.activation)) {
     return language === "PT" ? "Condições de pagamento e ativação por definir." : "Payment and activation conditions have not been agreed yet.";
   }
