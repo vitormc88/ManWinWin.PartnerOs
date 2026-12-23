@@ -74,7 +74,8 @@ export default function IncomingLeads() {
   const [form, setForm] = useState({ ...defaultForm, linked_partner_id: userPartnerId || "" });
   const [creating, setCreating] = useState(false);
 
-  const { data: partnerUsers = [] } = usePartnerUsers(form.linked_partner_id || userPartnerId || null);
+  const partnerId = userPartnerId || form.linked_partner_id || null;
+  const { data: partnerUsers = [] } = usePartnerUsers(partnerId);
 
   const activePartners = partners.filter(p => p.is_active);
 
@@ -92,9 +93,13 @@ export default function IncomingLeads() {
       toast.error("Company Name is required");
       return;
     }
+    const assignedUserId = form.assigned_to || null;
+    if (assignedUserId && (!partnerId || !partnerUsers.some(user => user.id === assignedUserId))) {
+      toast.error("Choose an available assignee or select None.");
+      return;
+    }
     setCreating(true);
     try {
-      const partnerId = userPartnerId || form.linked_partner_id || null;
       const { error } = await supabase.from("incoming_leads").insert({
         company_name: form.company_name,
         contact_name: form.contact_name || null,
@@ -107,6 +112,7 @@ export default function IncomingLeads() {
         maintenance_team_size: form.maintenance_team_size || null,
         lead_source: form.lead_source || "Manual",
         linked_partner_id: partnerId,
+        assigned_user_id: assignedUserId,
         lead_owner_type: partnerId ? "partner" : "HQ",
         notes: form.notes || null,
         status: "New",
