@@ -1,3 +1,4 @@
+import { PartnerDemonstrationNotice } from "@/components/partners/PartnerDemonstrationNotice";
 import { useState } from "react";
 import { mockHealthScores, getLeaderboard, mockBadges, mockMissions } from "@/data/partner-engagement-data";
 import { Badge } from "@/components/ui/badge";
@@ -45,6 +46,8 @@ export default function PartnerPerformance() {
         <h1 className="text-2xl font-bold text-foreground tracking-tight">Performance & Gamification</h1>
         <p className="text-sm text-muted-foreground mt-1">Health scores, leaderboards, badges and missions</p>
       </div>
+
+      <PartnerDemonstrationNotice />
 
       {/* Health Score Cards */}
       <div className="bg-card rounded-xl border shadow-sm overflow-hidden animate-reveal-up stagger-1">

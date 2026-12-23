@@ -1,9 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
+import {
+  clearOnboardingDraft, discardOnboardingDraftOutside, getOnboardingDraftGeneration,
+  onboardingDraftScope, readOnboardingDraft, removeLegacyOnboardingDraft, saveOnboardingDraft,
+} from "@/lib/client-onboarding-draft";
 import { invalidateClientViews } from "@/lib/client-refresh";
 import { createClientWritePlan } from "@/lib/client-write-plan";
 // Sprint E.1 — Single-Flow Client Onboarding Wizard
-// One page, 5 steps, autosave to localStorage, no modals.
-import { useEffect, useMemo, useState } from "react";
+// One page with five steps and a session-scoped draft.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Check, ChevronLeft, ChevronRight, Plus, Trash2, User as UserIcon,
@@ -120,13 +124,10 @@ const initialDraft: Draft = {
   },
 };
 
-const DRAFT_KEY = "clients:onboardingDraft:v1";
-
-function loadDraft(): Draft {
+function loadDraft(scope: string): Draft {
   try {
-    const raw = localStorage.getItem(DRAFT_KEY);
-    if (!raw) return initialDraft;
-    const parsed = JSON.parse(raw) as Partial<Draft>;
+    const parsed = readOnboardingDraft<Draft>(scope);
+    if (!parsed) return initialDraft;
     const merged = {
       ...initialDraft,
       ...parsed,
@@ -176,11 +177,17 @@ function useCatalog(table: "modules_catalog" | "plugins_catalog") {
 // Component
 // ─────────────────────────────────────────────────────────────
 export default function ClientOnboardingWizard() {
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { isHQ, profile } = useAuth();
+  const { isHQ, profile, user, isAuthReady } = useAuth();
   const { canEdit, isLoading: permsLoading } = useModuleAccess();
   const canCreateClients = canEdit("clients");
+  const ready = isAuthReady && !permsLoading;
+  const scope = ready && canCreateClients ? onboardingDraftScope(user?.id, profile, isHQ) : null;
+
+  useLayoutEffect(removeLegacyOnboardingDraft, []);
+  useLayoutEffect(() => {
+    if (ready) discardOnboardingDraftOutside(scope);
+  }, [ready, scope]);
 
   useEffect(() => {
     if (!permsLoading && !canCreateClients) {
@@ -188,13 +195,27 @@ export default function ClientOnboardingWizard() {
     }
   }, [permsLoading, canCreateClients, navigate]);
 
+  return scope ? <ScopedOnboardingWizard key={scope} scope={scope} /> : null;
+}
+
+function ScopedOnboardingWizard({ scope }: { scope: string }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const { isHQ, profile } = useAuth();
   const userPartnerId = !isHQ ? (profile?.partner_id ?? null) : null;
   const { data: partners = [] } = usePartners();
   const { data: assignableUsers = [], isLoading: assignableUsersLoading } = useAssignableUsers();
   const { data: modules = [] } = useCatalog("modules_catalog");
   const { data: plugins = [] } = useCatalog("plugins_catalog");
 
-  const [draft, setDraft] = useState<Draft>(loadDraft);
+  const [draft, setDraft] = useState<Draft>(() => loadDraft(scope));
+  const pendingSave = useRef<ReturnType<typeof setTimeout>>();
+  const mounted = useRef(false);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [savingState, setSavingState] = useState<"idle" | "saving" | "saved">("saved");
   const [submitting, setSubmitting] = useState(false);
 
@@ -213,17 +234,19 @@ export default function ClientOnboardingWizard() {
     [plugins, draft.license.plugin_ids],
   );
 
-  // Autosave (debounced)
-  useEffect(() => {
+  // Cancel pending writes as part of the scope change or form unmount.
+  useLayoutEffect(() => {
+    if (draft === initialDraft) {
+      setSavingState("idle");
+      return;
+    }
+    const generation = getOnboardingDraftGeneration();
     setSavingState("saving");
-    const t = setTimeout(() => {
-      try {
-        localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-        setSavingState("saved");
-      } catch { setSavingState("idle"); }
+    pendingSave.current = setTimeout(() => {
+      setSavingState(saveOnboardingDraft(scope, generation, draft) ? "saved" : "idle");
     }, 600);
-    return () => clearTimeout(t);
-  }, [draft]);
+    return () => clearTimeout(pendingSave.current);
+  }, [draft, scope]);
 
   const step = draft.step;
   const setStep = (n: number) => setDraft(d => ({ ...d, step: Math.max(0, Math.min(4, n)) }));
@@ -241,6 +264,7 @@ export default function ClientOnboardingWizard() {
   // ── Mutations: finish ─────────────────────────────────────
   const handleFinish = async () => {
     if (submitting) return;
+    const generation = getOnboardingDraftGeneration();
     setSubmitting(true);
     try {
       const transaction = createClientWritePlan();
@@ -388,18 +412,22 @@ export default function ClientOnboardingWizard() {
       } as any);
 
       // Commit every related record together, or none.
+      if (!mounted.current || generation !== getOnboardingDraftGeneration()) return;
       await transaction.commit();
       invalidateClientViews(queryClient);
 
-      // Done
-      localStorage.removeItem(DRAFT_KEY);
+      if (!mounted.current || generation !== getOnboardingDraftGeneration()) return;
+      clearTimeout(pendingSave.current);
+      clearOnboardingDraft();
       toast.success("Client onboarded successfully");
       navigate(`/clients/${client.id}`);
     } catch (e: any) {
       console.error("Onboarding failed:", e);
-      toast.error(e?.message || "Failed to complete onboarding");
+      if (mounted.current && generation === getOnboardingDraftGeneration()) {
+        toast.error(e?.message || "Failed to complete onboarding");
+      }
     } finally {
-      setSubmitting(false);
+      if (mounted.current) setSubmitting(false);
     }
   };
 
@@ -445,13 +473,12 @@ export default function ClientOnboardingWizard() {
 
   const resetDraft = () => {
     if (!confirm("Discard the current draft and start over?")) return;
-    localStorage.removeItem(DRAFT_KEY);
+    clearTimeout(pendingSave.current);
+    clearOnboardingDraft();
     setDraft(initialDraft);
   };
 
   // ─────────────────────────────────────────────────────────
-  if (permsLoading || !canCreateClients) return null;
-
   return (
     <div className="max-w-[1100px] mx-auto pb-20">
       {/* Header */}
@@ -466,7 +493,7 @@ export default function ClientOnboardingWizard() {
           ) : (
             <span className="inline-flex items-center gap-1"><Save className="h-3 w-3" /> Saved</span>
           )}
-          <Button variant="ghost" size="sm" onClick={resetDraft}>Discard draft</Button>
+          <Button variant="ghost" size="sm" onClick={resetDraft} disabled={submitting}>Discard draft</Button>
           <Button variant="ghost" size="sm" onClick={() => navigate("/clients")}>Exit</Button>
         </div>
       </div>

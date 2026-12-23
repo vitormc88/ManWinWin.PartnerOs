@@ -1,3 +1,4 @@
+import { PartnerDemonstrationNotice } from "@/components/partners/PartnerDemonstrationNotice";
 import { mockTiers, tierNames, tierCriteria } from "@/data/partner-engagement-data";
 import { Badge } from "@/components/ui/badge";
 import { ArrowUp, ArrowDown, Minus, Shield, CheckCircle2 } from "lucide-react";
@@ -25,6 +26,8 @@ export default function PartnerTiers() {
         <h1 className="text-2xl font-bold text-foreground tracking-tight">Partner Tiers</h1>
         <p className="text-sm text-muted-foreground mt-1">Progression path and tier management</p>
       </div>
+
+      <PartnerDemonstrationNotice />
 
       {/* Tier Distribution */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 animate-reveal-up stagger-1">
